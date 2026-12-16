@@ -1,0 +1,51 @@
+{
+  "stories": [
+    {
+      "id": "mcaactivities:old_mill_lantern",
+      "provenance": "FICTIONAL_FOLKTALE",
+      "category": "folktale",
+      "title_key": "story.mcaactivities.folktale.old_mill.title",
+      "lines": [
+        "story.mcaactivities.folktale.old_mill.1",
+        "story.mcaactivities.folktale.old_mill.2"
+      ],
+      "min_participants": 2,
+      "weight": 10
+    },
+    {
+      "id": "mcaactivities:stone_king",
+      "provenance": "FICTIONAL_FOLKTALE",
+      "category": "folktale",
+      "title_key": "story.mcaactivities.folktale.stone_king.title",
+      "lines": [
+        "story.mcaactivities.folktale.stone_king.1",
+        "story.mcaactivities.folktale.stone_king.2"
+      ],
+      "min_participants": 2,
+      "weight": 10
+    },
+    {
+      "id": "mcaactivities:patient_carp",
+      "provenance": "FICTIONAL_FOLKTALE",
+      "category": "folktale",
+      "title_key": "story.mcaactivities.folktale.carp.title",
+      "lines": [
+        "story.mcaactivities.folktale.carp.1",
+        "story.mcaactivities.folktale.carp.2"
+      ],
+      "min_participants": 2,
+      "weight": 10
+    },
+    {
+      "id": "mcaactivities:shared_evening",
+      "provenance": "HISTORICAL_EXPERIENCE",
+      "category": "memory",
+      "title_key": "story.mcaactivities.historical.shared_evening",
+      "lines": [
+        "story.mcaactivities.historical.shared_evening"
+      ],
+      "min_participants": 2,
+      "weight": 8
+    }
+  ]
+}

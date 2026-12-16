@@ -1,0 +1,22 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "top": "mcaactivities:block/chessboard_top",
+    "side": "mcaactivities:block/chessboard_side",
+    "particle": "mcaactivities:block/chessboard_top"
+  },
+  "elements": [
+    {
+      "from": [2, 0, 2],
+      "to": [14, 2.5, 14],
+      "faces": {
+        "up":    { "texture": "#top" },
+        "down":  { "texture": "#side" },
+        "north": { "texture": "#side" },
+        "south": { "texture": "#side" },
+        "east":  { "texture": "#side" },
+        "west":  { "texture": "#side" }
+      }
+    }
+  ]
+}

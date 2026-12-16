@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "L L",
+    "LDL",
+    " L "
+  ],
+  "key": {
+    "L": {
+      "item": "minecraft:leather"
+    },
+    "D": {
+      "item": "mcaactivities:dice_set"
+    }
+  },
+  "result": {
+    "count": 1,
+    "id": "mcaactivities:dice_cup"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "entries": [
+    {"key": "dialogue.mcaactivities.invite.generic.1", "situation": "invite", "quiet_friendly": true, "weight": 10},
+    {"key": "dialogue.mcaactivities.invite.fishing.1", "situation": "invite_fishing", "quiet_friendly": true, "weight": 12},
+    {"key": "dialogue.mcaactivities.invite.chess.1", "situation": "invite_chess", "quiet_friendly": true, "weight": 12},
+    {"key": "dialogue.mcaactivities.invite.tavern.1", "situation": "invite_tavern", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.active.quiet.1", "situation": "quiet", "quiet_friendly": true, "weight": 10},
+    {"key": "dialogue.mcaactivities.active.quiet.2", "situation": "quiet", "quiet_friendly": true, "weight": 10},
+    {"key": "dialogue.mcaactivities.active.fishing.1", "situation": "fishing", "quiet_friendly": true, "weight": 10},
+    {"key": "dialogue.mcaactivities.active.fishing.2", "situation": "fishing", "quiet_friendly": true, "weight": 10},
+    {"key": "dialogue.mcaactivities.active.meal.1", "situation": "meal", "quiet_friendly": true, "weight": 10},
+    {"key": "dialogue.mcaactivities.active.walk.1", "situation": "walk", "quiet_friendly": true, "weight": 10},
+    {"key": "dialogue.mcaactivities.active.tavern.1", "situation": "tavern", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.chess.capture", "situation": "chess_capture", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.chess.check", "situation": "chess_check", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.chess.end_win", "situation": "chess_end_win", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.chess.end_loss", "situation": "chess_end_loss", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.chess.end_draw", "situation": "chess_end_draw", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.dice.roll_high", "situation": "dice_roll_high", "quiet_friendly": false, "weight": 10},
+    {"key": "dialogue.mcaactivities.dice.end", "situation": "dice_end", "quiet_friendly": false, "weight": 10}
+  ]
+}

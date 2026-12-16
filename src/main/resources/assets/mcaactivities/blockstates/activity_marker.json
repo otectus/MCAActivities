@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "mcaactivities:block/activity_marker" }
+  }
+}

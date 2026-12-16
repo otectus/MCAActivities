@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "mcaactivities:block/game_table" },
+    "facing=south": { "model": "mcaactivities:block/game_table", "y": 180 },
+    "facing=west":  { "model": "mcaactivities:block/game_table", "y": 270 },
+    "facing=east":  { "model": "mcaactivities:block/game_table", "y": 90 }
+  }
+}

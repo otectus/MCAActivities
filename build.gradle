@@ -1,0 +1,327 @@
+plugins {
+    id 'java-library'
+    id 'eclipse'
+    id 'idea'
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+// A standalone Git checkout includes the core. Paired loader workspaces share it with Forge.
+def sharedCore = file('common-core').isDirectory() ? file('common-core') : file('../common-core')
+
+sourceSets {
+    main {
+        java.srcDir new File(sharedCore, 'src/main/java')
+        resources.srcDir 'src/generated/resources'
+    }
+    test {
+        java.srcDir new File(sharedCore, 'src/test/java')
+    }
+    gameTest {
+        java.setSrcDirs(['src/gameTest/java'])
+        resources.setSrcDirs(['src/gameTest/resources'])
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
+    }
+    addonExample {
+        java.setSrcDirs(['examples/addon/src/main/java'])
+        resources.setSrcDirs([])
+    }
+}
+
+ext.mcaProbeVersions = (project.findProperty('mcaProbeVersions') ?: mca_probe_versions)
+        .toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+
+ext.siblingApis = new Properties()
+file('gradle/sibling-apis.properties').withInputStream { ext.siblingApis.load(it) }
+
+ext.siblingApiFiles = ['mcaquests', 'mcareputation', 'mcacrime', 'mcakingdoms', 'townstead'].collect { key ->
+    file(siblingApis.getProperty("${key}.jar"))
+}
+
+configurations {
+    gameTestImplementation.extendsFrom implementation
+    gameTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+mcaProbeVersions.eachWithIndex { ver, i ->
+    configurations.create("mcaProbe${i}") {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+neoForge {
+    version = project.neo_version
+
+    addModdingDependenciesTo sourceSets.test
+    addModdingDependenciesTo sourceSets.gameTest
+    addModdingDependenciesTo sourceSets.addonExample
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+        "${mod_id}_gametest" {
+            sourceSet(sourceSets.main)
+            sourceSet(sourceSets.gameTest)
+        }
+    }
+
+    runs {
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.INFO
+        }
+
+        client {
+            client()
+            gameDirectory = project.file('run')
+            loadedMods = [mods."${mod_id}"]
+        }
+
+        server {
+            server()
+            gameDirectory = project.file('run')
+            programArgument '--nogui'
+            loadedMods = [mods."${mod_id}"]
+        }
+
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = project.file('run-gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
+            loadedMods = [mods."${mod_id}_gametest"]
+            sourceSet = sourceSets.gameTest
+        }
+    }
+}
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
+        }
+        filter { includeGroup 'maven.modrinth' }
+    }
+}
+
+dependencies {
+    siblingApiFiles.each { jarFile ->
+        compileOnly files(jarFile)
+    }
+
+    mcaProbeVersions.eachWithIndex { ver, i ->
+        add("mcaProbe${i}", "maven.modrinth:minecraft-comes-alive-reborn:${ver}")
+    }
+
+    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter-params:5.10.2'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// GameTest runs exclude compile-only sibling jars so standalone compatibility is genuinely verified.
+sourceSets.gameTest.runtimeClasspath = sourceSets.gameTest.runtimeClasspath.minus(files(siblingApiFiles))
+
+tasks.register('verifySiblingApis') {
+    group = 'verification'
+    description = 'Verifies every vendored 1.21.1 sibling API jar against gradle/sibling-apis.properties.'
+    doLast {
+        def problems = []
+        ['mcaquests', 'mcareputation', 'mcacrime', 'mcakingdoms', 'townstead'].each { key ->
+            def path = siblingApis.getProperty("${key}.jar")
+            def expected = siblingApis.getProperty("${key}.sha256")
+            def jarFile = file(path)
+            if (!jarFile.isFile()) {
+                problems << "Missing ${key} API jar: ${jarFile}"
+                return
+            }
+            def digest = java.security.MessageDigest.getInstance('SHA-256').digest(jarFile.bytes).encodeHex().toString()
+            if (!expected.equalsIgnoreCase(digest)) {
+                problems << "${path} SHA-256 ${digest} != expected ${expected}"
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new GradleException("verifySiblingApis failed:\n  - " + problems.join('\n  - '))
+        }
+    }
+}
+
+tasks.named('compileJava').configure {
+    dependsOn tasks.named('verifySiblingApis')
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    filteringCharset = 'UTF-8'
+    def replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            neo_version_range      : neo_version_range,
+            loader_version_range   : loader_version_range,
+            mca_version_range      : mca_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            mod_authors            : mod_authors,
+            mod_description        : mod_description,
+    ]
+    inputs.properties replaceProperties
+    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    testLogging {
+        events 'failed', 'skipped'
+        showStandardStreams = project.hasProperty('showTestOutput')
+    }
+    doFirst {
+        def mcaJars = mcaProbeVersions.indices
+                .collect { i -> configurations.getByName("mcaProbe${i}").files }
+                .flatten()
+                .findAll { it.name.contains('minecraft-comes-alive') }
+                .join(File.pathSeparator)
+        systemProperty 'mcaactivities.probe.mcaJars', mcaJars
+        systemProperty 'mcaactivities.mainClasses', sourceSets.main.output.classesDirs.asPath
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes([
+                'Specification-Title'   : mod_id,
+                'Specification-Vendor'  : mod_authors,
+                'Specification-Version' : '1',
+                'Implementation-Title'  : project.name,
+                'Implementation-Version': project.jar.archiveVersion,
+                'Implementation-Vendor' : mod_authors,
+        ])
+    }
+}
+
+tasks.register('apiJar', Jar) {
+    dependsOn tasks.named('compileJava')
+    archiveClassifier = 'api'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(sourceSets.main.output.classesDirs) {
+        include 'dev/otectus/mcaactivities/api/**'
+    }
+    manifest {
+        attributes([
+                'Specification-Title'  : "${mod_id}-api",
+                'Specification-Version': mod_version,
+                'Implementation-Title' : "${mod_id}-api",
+        ])
+    }
+}
+
+tasks.register('verifyApiJar') {
+    dependsOn tasks.named('apiJar')
+    doLast {
+        def jarFile = tasks.named('apiJar').get().archiveFile.get().asFile
+        def entries = []
+        new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+            zip.entries().each { entry -> entries << entry.name }
+        }
+        if (!entries.any { it.startsWith('dev/otectus/mcaactivities/api/') && it.endsWith('.class') }) {
+            throw new GradleException("${jarFile.name} contains no public API classes")
+        }
+        def nonApi = entries.findAll { it.endsWith('.class') && !it.startsWith('dev/otectus/mcaactivities/api/') }
+        if (!nonApi.isEmpty()) {
+            throw new GradleException("${jarFile.name} contains non-API classes: ${nonApi.take(20)}")
+        }
+        def forbidden = [
+                'dev/otectus/mcaactivities/client/',
+                'dev/otectus/mcaactivities/compat/',
+                'dev/otectus/mcaactivities/core/',
+                'neoforge/net/mca/',
+                'net/conczin/mca/',
+                'andrews/table_top_craft/',
+                'com/aetherianartificer/',
+                'dev/otectus/mcaquests/',
+                'dev/otectus/mcareputation/',
+                'dev/otectus/mcacrime/',
+                'dev/otectus/mcakingdoms/'
+        ]
+        def leaks = []
+        new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (entry.name.endsWith('.class')) {
+                    def constants = new String(zip.getInputStream(entry).bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+                    if (forbidden.any { constants.contains(it) }) leaks << entry.name
+                }
+            }
+        }
+        if (!leaks.isEmpty()) {
+            throw new GradleException("${jarFile.name} references forbidden internal/compat/MCA classes: ${leaks.take(20)}")
+        }
+    }
+}
+
+tasks.register('checkJarContents') {
+    dependsOn tasks.named('jar')
+    doLast {
+        def built = tasks.named('jar').get().archiveFile.get().asFile
+        def forbidden = [
+                'dev/otectus/mcaquests/',
+                'dev/otectus/mcareputation/',
+                'dev/otectus/mcacrime/',
+                'dev/otectus/mcakingdoms/',
+                'com/aetherianartificer/',
+                'andrews/table_top_craft/'
+        ]
+        def leaked = []
+        new java.util.zip.ZipFile(built).withCloseable { zip ->
+            zip.entries().each { entry ->
+                if (forbidden.any { entry.name.startsWith(it) } || entry.name.endsWith('-api.jar')) {
+                    leaked << entry.name
+                }
+            }
+        }
+        if (!leaked.isEmpty()) {
+            throw new GradleException("${built.name} leaks compile-only dependency entries: ${leaked.take(20)}")
+        }
+    }
+}
+
+sourceSets.addonExample.compileClasspath += files(tasks.named('apiJar').flatMap { it.archiveFile })
+
+tasks.named('compileAddonExampleJava').configure {
+    dependsOn tasks.named('apiJar')
+}
+
+artifacts {
+    archives tasks.named('apiJar')
+}
+
+tasks.named('assemble').configure {
+    dependsOn tasks.named('apiJar')
+}
+
+tasks.named('check').configure {
+    dependsOn tasks.named('verifySiblingApis'), tasks.named('verifyApiJar'), tasks.named('checkJarContents'), tasks.named('compileAddonExampleJava'), tasks.named('compileGameTestJava')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
