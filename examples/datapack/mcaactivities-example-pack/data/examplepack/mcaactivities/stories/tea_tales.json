@@ -1,0 +1,15 @@
+{
+  "stories": [
+    {
+      "id": "examplepack:willow_kettle",
+      "provenance": "FICTIONAL_FOLKTALE",
+      "category": "folktale",
+      "title_key": "story.examplepack.willow_kettle.title",
+      "lines": [
+        "story.examplepack.willow_kettle.1"
+      ],
+      "min_participants": 2,
+      "weight": 8
+    }
+  ]
+}

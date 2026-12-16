@@ -1,0 +1,21 @@
+package dev.otectus.mcaactivities.core.game;
+
+public enum GameEndReason {
+    NONE,
+    CHECKMATE,
+    STALEMATE,
+    DRAW_AGREEMENT,
+    DRAW_INSUFFICIENT_MATERIAL,
+    DRAW_THREEFOLD_REPETITION,
+    DRAW_FIVEFOLD_REPETITION,
+    DRAW_FIFTY_MOVE,
+    DRAW_SEVENTY_FIVE_MOVE,
+    RESIGNATION,
+    HIGH_SCORE,
+    FOUR_IN_ROW,
+    THREE_IN_ROW,
+    BOARD_FULL,
+    TIMEOUT,
+    DISCONNECT_TIMEOUT,
+    CANCELED
+}

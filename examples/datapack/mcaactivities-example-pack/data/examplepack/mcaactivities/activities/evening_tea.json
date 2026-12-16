@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "examplepack:evening_tea",
+  "categories": [
+    "mcaactivities:everyday_social",
+    "examplepack:riverside_leisure"
+  ],
+  "title_key": "activity.examplepack.evening_tea",
+  "description_key": "activity.examplepack.evening_tea.desc",
+  "min_participants": 2,
+  "max_participants": 4,
+  "participant_modes": [
+    "PLAYER_AND_NPC",
+    "PLAYER_AND_GROUP",
+    "MIXED_GROUP",
+    "NPC_AUTONOMOUS"
+  ],
+  "age_eligibility": "ADULTS_AND_TEENS",
+  "min_hearts": 0,
+  "locations": [
+    "garden",
+    "home",
+    "riverbank"
+  ],
+  "weather": "CLEAR_OR_SHELTERED",
+  "preferred_times": [
+    "AFTERNOON",
+    "EVENING"
+  ],
+  "min_meaningful_ticks": 160,
+  "expected_duration_ticks": 1200,
+  "max_duration_ticks": 3600,
+  "cooldown_ticks": 1200,
+  "autonomous_eligible": true,
+  "persistence_policy": "TERMINATE_CLEANLY",
+  "requires_fixed_participants": false,
+  "base_preference_weight": 1.1,
+  "preference_axes": [
+    "quiet_companionship",
+    "nature",
+    "food_and_cooking"
+  ],
+  "relationship_weight": 0.75,
+  "memory_significance": 0.55,
+  "enabled": true
+}

@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "key": "dialogue.examplepack.tea.1",
+      "situation": "quiet",
+      "quiet_friendly": true,
+      "weight": 10
+    }
+  ]
+}
