@@ -1,0 +1,30 @@
+{
+  "chess_move": {
+    "subtitle": "subtitles.mcaactivities.chess_move",
+    "sounds": [ { "name": "minecraft:block.wood.place", "type": "event" } ]
+  },
+  "chess_capture": {
+    "subtitle": "subtitles.mcaactivities.chess_capture",
+    "sounds": [ { "name": "minecraft:block.wood.hit", "type": "event" } ]
+  },
+  "chess_check": {
+    "subtitle": "subtitles.mcaactivities.chess_check",
+    "sounds": [ { "name": "minecraft:block.note_block.bell", "type": "event" } ]
+  },
+  "dice_roll": {
+    "subtitle": "subtitles.mcaactivities.dice_roll",
+    "sounds": [ { "name": "minecraft:block.bamboo_wood.place", "type": "event" } ]
+  },
+  "dice_cup_shake": {
+    "subtitle": "subtitles.mcaactivities.dice_cup_shake",
+    "sounds": [ { "name": "minecraft:item.book.page_turn", "type": "event" } ]
+  },
+  "invitation_chime": {
+    "subtitle": "subtitles.mcaactivities.invitation_chime",
+    "sounds": [ { "name": "minecraft:block.note_block.chime", "type": "event" } ]
+  },
+  "gathering_cheer": {
+    "subtitle": "subtitles.mcaactivities.gathering_cheer",
+    "sounds": [ { "name": "minecraft:entity.villager.celebrate", "type": "event" } ]
+  }
+}

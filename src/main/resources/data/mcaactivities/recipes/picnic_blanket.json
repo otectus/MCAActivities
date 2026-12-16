@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "RWR",
+    "WRW"
+  ],
+  "key": {
+    "R": { "item": "minecraft:red_carpet" },
+    "W": { "item": "minecraft:white_carpet" }
+  },
+  "result": {
+    "item": "mcaactivities:picnic_blanket",
+    "count": 1
+  }
+}

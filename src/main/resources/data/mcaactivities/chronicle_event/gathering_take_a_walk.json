@@ -1,0 +1,63 @@
+{
+  "schema": "townstead:chronicle_event/v1",
+  "category": "mcaactivities.gathering",
+  "weight": 10,
+  "rarity": "common",
+  "keep": false,
+  "contexts": [
+    "live"
+  ],
+  "trigger": {
+    "type": "external",
+    "key": "mcaactivities:gathering_take_a_walk"
+  },
+  "reach": "village",
+  "news_value": 1.5,
+  "cooldown_days": 1,
+  "roles": [
+    {
+      "id": "host",
+      "kind": "villager"
+    },
+    {
+      "id": "guest",
+      "kind": "villager"
+    }
+  ],
+  "witnesses": {
+    "radius": 12.0,
+    "max": 4
+  },
+  "display": {
+    "headline": {
+      "translate": "chronicle.mcaactivities.gathering.take_a_walk"
+    },
+    "params": [
+      "host",
+      "guest"
+    ]
+  },
+  "impact": {
+    "host": {
+      "mood": 2.0,
+      "memory": {
+        "valence": 0.5,
+        "strength": 0.8
+      }
+    },
+    "guest": {
+      "mood": 2.0,
+      "memory": {
+        "valence": 0.5,
+        "strength": 0.8
+      }
+    },
+    "witness": {
+      "mood": 0.0,
+      "memory": {
+        "valence": 0.2,
+        "strength": 0.4
+      }
+    }
+  }
+}

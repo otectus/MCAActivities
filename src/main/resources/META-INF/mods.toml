@@ -1,0 +1,116 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+logoFile="logo.png"
+authors="${mod_authors}"
+description='''${mod_description}'''
+
+[[dependencies.${mod_id}]]
+    modId="forge"
+    mandatory=true
+    versionRange="${forge_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mca"
+    mandatory=false
+    versionRange="${mca_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="table_top_craft"
+    mandatory=false
+    versionRange="${ttc_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mcaconversations"
+    mandatory=false
+    versionRange="${mcaconversations_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mcaquests"
+    mandatory=false
+    versionRange="${mcaquests_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mcareputation"
+    mandatory=false
+    versionRange="${mcareputation_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mcacrime"
+    mandatory=false
+    versionRange="${mcacrime_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="mcakingdoms"
+    mandatory=false
+    versionRange="${mcakingdoms_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="townstead"
+    mandatory=false
+    versionRange="${townstead_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="effectiveinstruments"
+    mandatory=false
+    versionRange="${effectiveinstruments_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="runicskills"
+    mandatory=false
+    versionRange="${runicskills_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="runic_races"
+    mandatory=false
+    versionRange="${runic_races_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="runic_gods"
+    mandatory=false
+    versionRange="${runic_gods_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="immersive_smithing"
+    mandatory=false
+    versionRange="${immersive_smithing_version_range}"
+    ordering="AFTER"
+    side="BOTH"

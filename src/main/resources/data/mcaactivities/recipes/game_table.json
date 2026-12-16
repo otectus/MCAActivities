@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "PCP",
+    "S S",
+    "S S"
+  ],
+  "key": {
+    "P": { "tag": "minecraft:planks" },
+    "C": { "item": "minecraft:green_carpet" },
+    "S": { "item": "minecraft:stick" }
+  },
+  "result": {
+    "item": "mcaactivities:game_table",
+    "count": 1
+  }
+}

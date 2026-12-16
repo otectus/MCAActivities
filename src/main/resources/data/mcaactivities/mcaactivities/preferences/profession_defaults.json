@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "professions": {
+    "minecraft:fisherman": {"fishing": 0.90, "outdoor_recreation": 0.85, "quiet_companionship": 0.70},
+    "minecraft:librarian": {"chess": 0.88, "reading": 0.90, "storytelling": 0.80, "quiet_companionship": 0.75},
+    "minecraft:farmer": {"gardening": 0.85, "food_and_cooking": 0.80, "nature": 0.80},
+    "minecraft:cleric": {"reading": 0.82, "storytelling": 0.78, "chess": 0.75},
+    "minecraft:bard": {"music": 0.92, "social_gatherings": 0.88, "storytelling": 0.85},
+    "minecraft:armorer": {"dice": 0.78, "social_gatherings": 0.75, "food_and_cooking": 0.72}
+  }
+}

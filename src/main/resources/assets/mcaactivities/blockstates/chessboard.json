@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "mcaactivities:block/chessboard" },
+    "facing=south": { "model": "mcaactivities:block/chessboard", "y": 180 },
+    "facing=west":  { "model": "mcaactivities:block/chessboard", "y": 270 },
+    "facing=east":  { "model": "mcaactivities:block/chessboard", "y": 90 }
+  }
+}
