@@ -5,11 +5,13 @@ import dev.otectus.mcaactivities.client.gui.ActivitiesButton;
 import dev.otectus.mcaactivities.client.gui.ActivitiesCheckbox;
 import dev.otectus.mcaactivities.client.gui.ActivitiesPalette;
 import dev.otectus.mcaactivities.client.gui.ActivitiesTextures;
+import dev.otectus.mcaactivities.core.lifecycle.PersonalityNormalizer;
 import dev.otectus.mcaactivities.network.ActivitiesNetwork;
 import dev.otectus.mcaactivities.network.packets.C2SInvitationActionPacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenActivitySelectionPacket;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
@@ -202,10 +204,13 @@ public final class ActivitySelectionScreen extends Screen {
         ActivitiesTextures.drawTitleBanner(gg, this.font, x0 + PANEL_W / 2, y0 - 11,
                 PANEL_W - 28, this.title, ActivitiesTextures.Icon.INVITE);
 
-        String sub = data.personalityLabel();
+        String sub = localizePersonality(data.personalityLabel());
         if (!data.discoveredInterests().isEmpty()) {
-            sub += " • " + String.join(", ", data.discoveredInterests().stream()
-                    .limit(3).map(k -> Component.translatable(k).getString()).toList());
+            String interests = String.join(", ", data.discoveredInterests().stream()
+                    .limit(3)
+                    .map(k -> Component.translatable(k.startsWith("interest.") ? k : "interest.mcaactivities." + k).getString())
+                    .toList());
+            sub = sub.isBlank() ? interests : (sub + " • " + interests);
         }
         ActivitiesTextures.drawFitted(gg, this.font, Component.literal(sub),
                 x0 + 14, y0 + 21, PANEL_W - 28, ActivitiesPalette.TEXT_SECONDARY, true);
@@ -251,5 +256,15 @@ public final class ActivitySelectionScreen extends Screen {
         RenderSystem.disableBlend();
 
         super.render(gg, mouseX, mouseY, partialTick);
+    }
+
+    private static String localizePersonality(String raw) {
+        String norm = PersonalityNormalizer.normalize(raw);
+        if (norm.isEmpty()) return "";
+        String mcaKey = "personality." + norm;
+        if (I18n.exists(mcaKey)) {
+            return Component.translatable(mcaKey).getString();
+        }
+        return PersonalityNormalizer.displayFallback(norm);
     }
 }

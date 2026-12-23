@@ -227,10 +227,15 @@ public final class ActivitiesSavedData extends SavedData {
     }
 
     public void pruneTerminalMatches() {
-        pruneMap(chessMatches, m -> m.getStatus().isTerminal());
-        pruneMap(diceMatches, d -> d.getStatus().isTerminal());
-        pruneMap(connectFourMatches, c -> c.getStatus().isTerminal());
-        pruneMap(ticTacToeMatches, t -> t.getStatus().isTerminal());
+        pruneTerminalMatches(Set.of());
+    }
+
+    public void pruneTerminalMatches(Set<UUID> keepMatchIds) {
+        Set<UUID> keep = keepMatchIds == null ? Set.of() : keepMatchIds;
+        pruneMap(chessMatches, m -> m.getStatus().isTerminal(), keep);
+        pruneMap(diceMatches, d -> d.getStatus().isTerminal(), keep);
+        pruneMap(connectFourMatches, c -> c.getStatus().isTerminal(), keep);
+        pruneMap(ticTacToeMatches, t -> t.getStatus().isTerminal(), keep);
         matchAnchors.keySet().removeIf(id -> !hasAnyMatch(id));
         matchMeta.keySet().removeIf(id -> !hasAnyMatch(id));
     }
@@ -240,14 +245,28 @@ public final class ActivitiesSavedData extends SavedData {
                 || connectFourMatches.containsKey(id) || ticTacToeMatches.containsKey(id);
     }
 
-    private <T> void pruneMap(Map<UUID, T> map, java.util.function.Predicate<T> isTerminal) {
-        List<UUID> terminal = new ArrayList<>();
+    private <T> void pruneMap(Map<UUID, T> map, java.util.function.Predicate<T> isTerminal, Set<UUID> keep) {
+        List<UUID> removable = new ArrayList<>();
+        List<UUID> retainedTerminal = new ArrayList<>();
         for (var e : map.entrySet()) {
-            if (isTerminal.test(e.getValue())) terminal.add(e.getKey());
+            if (isTerminal.test(e.getValue())) {
+                if (keep.contains(e.getKey())) {
+                    retainedTerminal.add(e.getKey());
+                } else {
+                    removable.add(e.getKey());
+                }
+            }
         }
-        int overflow = terminal.size() - MAX_TERMINAL_MATCH_RETENTION;
+        // Evict all terminal matches no longer needed for rematch (MA-017)
+        for (UUID id : removable) {
+            map.remove(id);
+            matchAnchors.remove(id);
+            matchMeta.remove(id);
+        }
+        // Still enforce hard cap on kept terminal matches
+        int overflow = retainedTerminal.size() - MAX_TERMINAL_MATCH_RETENTION;
         for (int i = 0; i < overflow; i++) {
-            UUID id = terminal.get(i);
+            UUID id = retainedTerminal.get(i);
             map.remove(id);
             matchAnchors.remove(id);
             matchMeta.remove(id);
@@ -277,6 +296,10 @@ public final class ActivitiesSavedData extends SavedData {
     }
 
     public void pruneExpired(long currentDay, long currentTick) {
+        pruneExpired(currentDay, currentTick, Set.of());
+    }
+
+    public void pruneExpired(long currentDay, long currentTick, Set<UUID> activeRematchIds) {
         String dayPrefix = currentDay + ":";
         String prevPrefix = Math.max(0L, currentDay - 1L) + ":";
         String daySuffix = ":d" + currentDay;
@@ -285,7 +308,10 @@ public final class ActivitiesSavedData extends SavedData {
                 && !k.endsWith(daySuffix) && !k.endsWith(prevSuffix));
         pairCooldowns.entrySet().removeIf(e -> e.getValue() <= currentTick);
         npcInviteCooldowns.entrySet().removeIf(e -> e.getValue() <= currentTick);
-        pruneTerminalMatches();
+        long currentHourBucket = currentTick / 72000L;
+        npcFishingWindow.entrySet().removeIf(e -> e.getValue() == null || e.getValue().length < 2
+                || e.getValue()[0] < currentHourBucket);
+        pruneTerminalMatches(activeRematchIds);
     }
 
     @Override
@@ -566,6 +592,22 @@ public final class ActivitiesSavedData extends SavedData {
         CompoundTag coolTag = new CompoundTag();
         pairCooldowns.forEach(coolTag::putLong);
         root.put("PairCooldowns", coolTag);
+
+        CompoundTag npcInviteCoolTag = new CompoundTag();
+        npcInviteCooldowns.forEach((uid, until) -> npcInviteCoolTag.putLong(uid.toString(), until));
+        root.put("NpcInviteCooldowns", npcInviteCoolTag);
+
+        ListTag fishWindowList = new ListTag();
+        for (var e : npcFishingWindow.entrySet()) {
+            long[] bucket = e.getValue();
+            if (bucket == null || bucket.length < 2) continue;
+            CompoundTag ft = new CompoundTag();
+            ft.putUUID("NpcId", e.getKey());
+            ft.putLong("HourBucket", bucket[0]);
+            ft.putLong("Count", bucket[1]);
+            fishWindowList.add(ft);
+        }
+        root.put("NpcFishingWindow", fishWindowList);
 
         ListTag expList = new ListTag();
         for (StandaloneExperienceRecord e : experiences) {
@@ -998,6 +1040,21 @@ public final class ActivitiesSavedData extends SavedData {
 
         CompoundTag coolTag = root.getCompound("PairCooldowns");
         for (String k : coolTag.getAllKeys()) data.pairCooldowns.put(k, coolTag.getLong(k));
+
+        CompoundTag npcInviteCoolTag = root.getCompound("NpcInviteCooldowns");
+        for (String k : npcInviteCoolTag.getAllKeys()) {
+            try {
+                data.npcInviteCooldowns.put(UUID.fromString(k), npcInviteCoolTag.getLong(k));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+
+        ListTag fishWindowList = root.getList("NpcFishingWindow", Tag.TAG_COMPOUND);
+        for (int i = 0; i < fishWindowList.size(); i++) {
+            CompoundTag ft = fishWindowList.getCompound(i);
+            if (!ft.hasUUID("NpcId")) continue;
+            data.npcFishingWindow.put(ft.getUUID("NpcId"), new long[]{ft.getLong("HourBucket"), ft.getLong("Count")});
+        }
 
         ListTag expList = root.getList("Experiences", Tag.TAG_COMPOUND);
         for (int i = 0; i < expList.size(); i++) {

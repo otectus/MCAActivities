@@ -61,49 +61,52 @@ public final class AutonomousRecreationScheduler {
 
     public void tick(MinecraftServer server) {
         if (!ActivitiesConfig.COMMON.enableAutonomousNpcRecreation.get()) return;
-        ServerLevel level = server.overworld();
-        long now = level.getGameTime();
+        ServerLevel overworld = server.overworld();
+        long now = overworld.getGameTime();
         long interval = ActivitiesConfig.COMMON.schedulerIntervalTicks.get();
         if (now % interval != 0L) return;
 
         long t0 = System.nanoTime();
-        // Skip during late sleeping hours to preserve villager rest schedules
-        long dayTime = level.getDayTime() % 24000L;
-        if (dayTime >= 15500L && dayTime <= 22800L) {
-            metrics.recordSchedulerRun(System.nanoTime() - t0);
-            return;
-        }
-
         ActivitiesSavedData data = ActivitiesSavedData.get(server);
         if (data.activities().size() >= ActivitiesConfig.COMMON.maxConcurrentActivities.get()) {
             metrics.recordSchedulerRun(System.nanoTime() - t0);
             return;
         }
 
-        // Staggered localized discovery around loaded players OR active village anchors
-        List<BlockPos> anchors = new ArrayList<>();
-        for (var p : level.players()) {
-            anchors.add(p.blockPosition());
-        }
-        if (anchors.isEmpty() && !data.markers().isEmpty()) {
-            for (var marker : data.markers().values()) {
-                BlockPos mp = new BlockPos(marker.x(), marker.y(), marker.z());
-                if (level.isLoaded(mp)) {
-                    anchors.add(mp);
-                    break;
+        // Schedule across ALL loaded dimensions with players or loaded dimension-scoped markers (MA-009)
+        boolean scheduledAny = false;
+        for (ServerLevel level : server.getAllLevels()) {
+            long dayTime = level.getDayTime() % 24000L;
+            if (dayTime >= 15500L && dayTime <= 22800L) {
+                continue;
+            }
+            String dimId = level.dimension().location().toString();
+            List<BlockPos> anchors = new ArrayList<>();
+            for (var p : level.players()) {
+                anchors.add(p.blockPosition());
+            }
+            if (anchors.isEmpty() && !data.markers().isEmpty()) {
+                for (var marker : data.markers().values()) {
+                    if (!dimId.equals(marker.dimensionId())) continue;
+                    BlockPos mp = new BlockPos(marker.x(), marker.y(), marker.z());
+                    if (level.isLoaded(mp)) {
+                        anchors.add(mp);
+                        break;
+                    }
                 }
             }
-        }
-
-        for (BlockPos anchor : anchors) {
-            if (tryScheduleAroundAnchor(level, anchor, now)) {
-                break; // One new autonomous gathering per staggered interval keeps load silky smooth
+            for (BlockPos anchor : anchors) {
+                if (tryScheduleAroundAnchor(level, anchor, now)) {
+                    scheduledAny = true;
+                    break; // One new autonomous gathering per staggered interval keeps load silky smooth
+                }
             }
+            if (scheduledAny) break;
         }
 
         // Optional lightweight abstract off-screen social updates (zero chunk loading, zero fake items)
         if (ActivitiesConfig.COMMON.enableOffscreenAbstractSimulation.get() && now % (interval * 5L) == 0L) {
-            runOffscreenAbstractTick(level, data, now);
+            runOffscreenAbstractTick(overworld, data, now);
         }
 
         metrics.recordSchedulerRun(System.nanoTime() - t0);
@@ -183,7 +186,9 @@ public final class AutonomousRecreationScheduler {
 
         List<LivingEntity> group = new ArrayList<>();
         group.add(organizer);
-        int desiredSize = Math.min(chosen.maxParticipants(), Math.max(chosen.minParticipants(), orgProf.getPreferredGroupSize()));
+        int effectiveMax = Math.max(chosen.minParticipants(),
+                Math.min(chosen.maxParticipants(), ActivitiesConfig.COMMON.maxGroupSize.get()));
+        int desiredSize = Math.min(effectiveMax, Math.max(chosen.minParticipants(), orgProf.getPreferredGroupSize()));
         // Prefer villagers with varied interests/skills for tabletop games
         List<LivingEntity> orderedCandidates = new ArrayList<>(freeNpcs);
         if (chosen.supportsTabletopGame()) {
@@ -224,13 +229,15 @@ public final class AutonomousRecreationScheduler {
     private boolean isAutonomousCandidate(ServerLevel level, LivingEntity npc) {
         if (!npc.isAlive() || npc.hurtTime > 0 || npc.isSleeping()) return false;
         if (activityManager.isEntityInActivity(npc.getUUID())) return false;
+        if (ActivityNpcController.isPreemptedByHigherPriorityLease(npc)) return false;
         if (McaCompat.isPanickingOrGrieving(npc) || McaCompat.hasChoreOrFollowOrStay(npc)
                 || McaCompat.isInteractingWithAnyPlayer(npc) || ActivityNpcController.isHeadedHome(npc)) {
             return false;
         }
         if (ecosystem != null && (ecosystem.isInActiveConversation(npc.getUUID())
                 || ecosystem.isInDangerOrRestrained(level, npc.getUUID())
-                || ecosystem.isBusyInExternalSystem(level, npc))) {
+                || ecosystem.isBusyInExternalSystem(level, npc)
+                || !ecosystem.maySocialize(npc, null))) {
             return false;
         }
         return level.getEntitiesOfClass(Monster.class, new AABB(npc.blockPosition()).inflate(10.0)).isEmpty();

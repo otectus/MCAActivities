@@ -37,12 +37,26 @@ public final class MatchHistoryBuffer {
         }
     }
 
-    private final int maxEntries;
+    private int maxEntries;
     private final Deque<Summary> entries = new ArrayDeque<>();
     private final Set<UUID> seenMatchIds = new LinkedHashSet<>();
 
     public MatchHistoryBuffer(int maxEntries) {
         this.maxEntries = Math.max(1, maxEntries);
+    }
+
+    public synchronized int getMaxEntries() {
+        return maxEntries;
+    }
+
+    public synchronized void setMaxEntries(int maxEntries) {
+        this.maxEntries = Math.max(1, maxEntries);
+        while (entries.size() > this.maxEntries) {
+            Summary removed = entries.removeFirst();
+            if (removed.matchId() != null) {
+                seenMatchIds.remove(removed.matchId());
+            }
+        }
     }
 
     public synchronized boolean record(Summary summary) {

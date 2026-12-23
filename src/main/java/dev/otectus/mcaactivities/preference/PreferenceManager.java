@@ -1,6 +1,7 @@
 package dev.otectus.mcaactivities.preference;
 
 import dev.otectus.mcaactivities.api.McaActivitiesApi;
+import dev.otectus.mcaactivities.compat.CanonicalActorIds;
 import dev.otectus.mcaactivities.compat.mca.McaCompat;
 import dev.otectus.mcaactivities.config.ActivitiesConfig;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityDefinitionSpec;
@@ -14,10 +15,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 
 /**
  * Manages lazy-initialized, persistent NPC recreational preference profiles,
- * consuming MCA Reborn, Conversations, Townstead, and external providers when available.
+ * consuming MCA Reborn, Conversations, Townstead, datapack profession defaults (MA-021),
+ * canonical MobCompat actor identities (XM-014), and external providers when available.
  */
 public final class PreferenceManager {
     public interface ContextSupplement {
@@ -28,6 +31,7 @@ public final class PreferenceManager {
     private final List<McaActivitiesApi.PreferenceProvider> externalProviders = new CopyOnWriteArrayList<>();
     private final List<McaActivitiesApi.CulturalContextProvider> culturalProviders = new CopyOnWriteArrayList<>();
     private volatile ContextSupplement contextSupplement;
+    private volatile Function<String, Map<String, Double>> professionDefaultsLookup;
 
     public void registerPreferenceProvider(McaActivitiesApi.PreferenceProvider provider) {
         if (provider != null) externalProviders.add(provider);
@@ -41,20 +45,34 @@ public final class PreferenceManager {
         this.contextSupplement = supplement;
     }
 
+    public void setProfessionDefaultsLookup(Function<String, Map<String, Double>> lookup) {
+        this.professionDefaultsLookup = lookup;
+    }
+
     public NpcPreferenceProfile getOrCreate(ServerLevel level, LivingEntity npc) {
         ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
-        NpcPreferenceProfile existing = data.preferences().get(npc.getUUID());
+        UUID canonicalId = CanonicalActorIds.of(npc);
+        NpcPreferenceProfile existing = data.preferences().get(canonicalId);
         if (existing != null) {
             return existing;
+        }
+        // Backward-compatible migration fallback for pre-XM-014 raw entity UUIDs
+        if (!canonicalId.equals(npc.getUUID())) {
+            NpcPreferenceProfile legacy = data.preferences().get(npc.getUUID());
+            if (legacy != null) {
+                return legacy;
+            }
         }
         String personality = McaCompat.getPersonalityName(npc);
         String profession = McaCompat.getProfessionId(npc);
         Set<String> traits = McaCompat.getTraitIds(npc);
         Set<String> convInterests = contextSupplement == null ? Set.of() : contextSupplement.conversationInterests(npc);
         String cultural = resolveCulturalTag(level, npc);
+        Map<String, Double> profDefaults = professionDefaultsLookup == null
+                ? Map.of() : professionDefaultsLookup.apply(profession);
 
         NpcPreferenceProfile created = NpcPreferenceProfile.createSeeded(
-                npc.getUUID(), personality, profession, traits, convInterests, cultural);
+                canonicalId, personality, profession, traits, convInterests, cultural, profDefaults);
 
         for (McaActivitiesApi.PreferenceProvider p : externalProviders) {
             try {
@@ -65,7 +83,7 @@ public final class PreferenceManager {
             } catch (Throwable ignored) {
             }
         }
-        data.preferences().put(npc.getUUID(), created);
+        data.preferences().put(canonicalId, created);
         data.setDirty();
         return created;
     }

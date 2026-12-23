@@ -17,6 +17,8 @@ public final class ServerInteractionRouter {
         void onPicnicBlanketUse(ServerPlayer player, BlockPos pos);
         void onActivityMarkerUse(ServerPlayer player, BlockPos pos, boolean sneaking);
         void onBoardRemoved(ServerLevel level, BlockPos pos, UUID matchId);
+        default void onMarkerRemoved(ServerLevel level, BlockPos pos) {}
+        default void onPicnicBlanketRemoved(ServerLevel level, BlockPos pos) {}
         void onDiceItemUse(ServerPlayer player, InteractionHand hand, boolean cupVariant);
         void onJournalUse(ServerPlayer player);
     }

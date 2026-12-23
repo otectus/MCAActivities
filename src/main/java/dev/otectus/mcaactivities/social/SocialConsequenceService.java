@@ -3,6 +3,7 @@ package dev.otectus.mcaactivities.social;
 import dev.otectus.mcaactivities.activity.ActivityServices;
 import dev.otectus.mcaactivities.api.McaActivitiesApi;
 import dev.otectus.mcaactivities.api.event.ActivityEvents;
+import dev.otectus.mcaactivities.compat.CanonicalActorIds;
 import dev.otectus.mcaactivities.compat.mca.McaCompat;
 import dev.otectus.mcaactivities.config.ActivitiesConfig;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityDefinitionSpec;
@@ -11,6 +12,7 @@ import dev.otectus.mcaactivities.core.lifecycle.ActivityOutcome;
 import dev.otectus.mcaactivities.core.lifecycle.InvitationRecord;
 import dev.otectus.mcaactivities.core.lifecycle.NpcPreferenceProfile;
 import dev.otectus.mcaactivities.core.lifecycle.SocialConsequenceCalculator;
+import dev.otectus.mcaactivities.invitation.InvitationManager;
 import dev.otectus.mcaactivities.persistence.ActivitiesSavedData;
 import dev.otectus.mcaactivities.preference.PreferenceManager;
 import net.minecraft.resources.ResourceLocation;
@@ -183,14 +185,17 @@ public final class SocialConsequenceService implements ActivityServices.Conseque
         boolean weatherOk = spec.weatherRequirement().matches(level.isRaining(), level.isThundering(),
                 instance.getLocation() == null || !level.canSeeSky(
                         new net.minecraft.core.BlockPos(instance.getLocation().x(), instance.getLocation().y() + 1, instance.getLocation().z())));
-        boolean danger = "danger_nearby".equals(instance.getInterruptionReason()) || "attacked".equals(instance.getInterruptionReason());
+        boolean danger = isDangerInterruptionReason(instance.getInterruptionReason());
         boolean fairGame = instance.getGameMatchId() != null && activeTicks >= 40;
+        long now = level.getGameTime();
+        long pairCooldownTicks = ActivitiesConfig.COMMON.pairActivityCooldownTicks.get();
 
         double maxEnjoyment = 0.0;
         double maxSig = 0.0;
         List<UUID> playerIds = players.stream().map(ServerPlayer::getUUID).toList();
 
         for (LivingEntity npc : npcs) {
+            UUID canonicalNpcId = CanonicalActorIds.of(npc);
             NpcPreferenceProfile profile = preferences.getOrCreate(level, npc);
             double npcAvgEnjoyment = 0.5;
             if (players.isEmpty()) {
@@ -203,7 +208,7 @@ public final class SocialConsequenceService implements ActivityServices.Conseque
                 maxSig = Math.max(maxSig, d.significanceScore());
             } else {
                 for (ServerPlayer player : players) {
-                    String pairDayKey = npc.getUUID() + ":" + player.getUUID() + ":d" + worldDay;
+                    String pairDayKey = canonicalNpcId + ":" + player.getUUID() + ":d" + worldDay;
                     int priorToday = data.pairDailyCounts().getOrDefault(pairDayKey, 0);
                     int hearts = McaCompat.getHearts(npc, player);
                     SocialConsequenceCalculator.SocialDelta delta = SocialConsequenceCalculator.compute(
@@ -218,17 +223,24 @@ public final class SocialConsequenceService implements ActivityServices.Conseque
                         if (socialHook != null && socialHook.isConversationsRelationshipActive()) {
                             socialHook.applyConversationsConsequence(level, npc, player, spec, delta);
                         }
-                        events.publish("social:" + instance.getInstanceId() + ":" + npc.getUUID() + ":" + player.getUUID(),
+                        events.publish("social:" + instance.getInstanceId() + ":" + canonicalNpcId + ":" + player.getUUID(),
                                 new ActivityEvents.SocialConsequenceAppliedEvent(
                                         ActivityEventDispatcher.newEventId(), instance.getInstanceId(),
-                                        "mcaactivities", level.getGameTime(), instance.getInstanceId(),
-                                        actRl, npc.getUUID(), scaledHearts, delta.enjoyment()));
+                                        "mcaactivities", now, instance.getInstanceId(),
+                                        actRl, canonicalNpcId, scaledHearts, delta.enjoyment()));
+                    }
+
+                    if (instance.getOutcome() == ActivityOutcome.COMPLETED && pairCooldownTicks > 0L) {
+                        data.pairCooldowns().put(
+                                InvitationManager.pairKey(canonicalNpcId, player.getUUID()) + ":" + spec.id(),
+                                now + pairCooldownTicks);
                     }
 
                     if (delta.qualifiesForMemory() && delta.significanceScore() >= memThreshold) {
+                        McaCompat.remember(npc, "mcaactivities:" + spec.id(), 48000L);
                         for (McaActivitiesApi.MemorySink sink : apiBackend.memorySinks()) {
                             try {
-                                sink.recordSharedExperience(level, npc.getUUID(), Optional.of(player.getUUID()),
+                                sink.recordSharedExperience(level, canonicalNpcId, Optional.of(player.getUUID()),
                                         actRl, spec.titleKey(), delta.significanceScore(), delta.shouldConsolidateRecurring());
                             } catch (Throwable ignored) {
                             }
@@ -275,6 +287,17 @@ public final class SocialConsequenceService implements ActivityServices.Conseque
             socialHook.publishCommunityImpact(level, spec, instance, maxEnjoyment, maxSig, majorGathering);
         }
         data.setDirty();
+    }
+
+    /** Danger/emergency/crime interruption reasons exempt from negative social penalties (MA-018). */
+    public static boolean isDangerInterruptionReason(String reason) {
+        if (reason == null || reason.isBlank()) return false;
+        return "danger_nearby".equals(reason)
+                || "attacked".equals(reason)
+                || "hostile_threat_nearby".equals(reason)
+                || "emergency_condition".equals(reason)
+                || "crime_incident_nearby".equals(reason)
+                || "external_preemption".equals(reason);
     }
 
     private static int computeActiveTicks(ActivityInstanceState instance, long now) {

@@ -33,7 +33,9 @@ import dev.otectus.mcaactivities.preference.PreferenceManager;
 import dev.otectus.mcaactivities.registry.ModSounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -45,6 +47,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -144,6 +147,7 @@ public final class ActivityManager {
 
     public void onServerStarted(MinecraftServer server) {
         ActivitiesSavedData data = ActivitiesSavedData.get(server);
+        data.matchHistory().setMaxEntries(ActivitiesConfig.COMMON.matchHistoryRetention.get());
         entityToActivity.clear();
         locations.clearOccupied();
         seating.cleanupAll(server);
@@ -151,7 +155,8 @@ public final class ActivityManager {
         List<UUID> toDrop = new ArrayList<>();
         for (ActivityInstanceState act : data.activities().values()) {
             Optional<ActivityDefinitionSpec> specOpt = registry.get(act.getDefinitionId());
-            boolean locValid = act.getLocation() != null;
+            ServerLevel actLevel = resolveLevel(server, act.getLocation());
+            boolean locValid = act.getLocation() != null && actLevel != null;
             boolean minP = specOpt.map(s -> act.countActiveOrCommittedNonSpectators() >= s.minParticipants()).orElse(false);
             ActivityLifecycleMachine.RecoveryDecision decision = ActivityLifecycleMachine.evaluateRecovery(
                     act, specOpt.isPresent(), locValid, minP);
@@ -162,8 +167,8 @@ public final class ActivityManager {
                         entityToActivity.put(pr.getParticipantId(), act.getInstanceId());
                     }
                 }
-                if (act.getLocation() != null) {
-                    locations.markOccupied(new BlockPos(act.getLocation().x(), act.getLocation().y(), act.getLocation().z()));
+                if (act.getLocation() != null && actLevel != null) {
+                    locations.markOccupied(actLevel, new BlockPos(act.getLocation().x(), act.getLocation().y(), act.getLocation().z()));
                 }
             } else {
                 ActivityLifecycleMachine.close(act, server.overworld().getGameTime());
@@ -193,7 +198,6 @@ public final class ActivityManager {
     }
 
     public void tick(MinecraftServer server) {
-        long t0 = System.nanoTime();
         ServerLevel overworld = server.overworld();
         long now = overworld.getGameTime();
 
@@ -201,7 +205,9 @@ public final class ActivityManager {
 
         ActivitiesSavedData data = ActivitiesSavedData.get(server);
         if (now % 1200L == 0L) {
-            data.pruneExpired(overworld.getDayTime() / 24000L, now);
+            data.matchHistory().setMaxEntries(ActivitiesConfig.COMMON.matchHistoryRetention.get());
+            data.pruneExpired(overworld.getDayTime() / 24000L, now,
+                    gameStarter != null ? gameStarter.activeRematchMatchIds() : java.util.Set.of());
         }
 
         // Convert accepted invitations whose scheduled time has arrived into live instances
@@ -216,7 +222,12 @@ public final class ActivityManager {
         }
 
         invitations.tickExpirationsAndReminders(overworld);
-        invitations.tickNpcInitiatedInvitations(overworld, this::isEntityInActivity, List.copyOf(data.activities().values()));
+        List<ActivityInstanceState> allActs = List.copyOf(data.activities().values());
+        for (ServerLevel lvl : server.getAllLevels()) {
+            if (!lvl.players().isEmpty()) {
+                invitations.tickNpcInitiatedInvitations(lvl, this::isEntityInActivity, allActs);
+            }
+        }
 
         // Tick all live activities
         List<ActivityInstanceState> live = new ArrayList<>(data.activities().values());
@@ -224,8 +235,6 @@ public final class ActivityManager {
             if (act.getLifecycleState() == ActivityLifecycleState.CLOSED) continue;
             tickInstance(server, act, now);
         }
-
-        metrics.recordServerTick(System.nanoTime() - t0);
     }
 
     public void openSelectionScreenForNpc(ServerPlayer player, LivingEntity npc) {
@@ -261,7 +270,7 @@ public final class ActivityManager {
                                 ? ActivitiesConfig.COMMON.defaultTicTacToeDifficulty.get()
                                 : ActivitiesConfig.COMMON.defaultChessDifficulty.get());
                 skillLabel = gameProf.resolveDifficulty(spec.tabletopGameId(), cap, null, false,
-                        fallback, personality, profession, java.util.Set.of()).name();
+                        fallback, personality, profession, McaCompat.getTraitIds(npc)).name();
             }
             options.add(new S2COpenActivitySelectionPacket.OptionDto(
                     spec.id(), spec.titleKey(), spec.descriptionKey(),
@@ -347,7 +356,8 @@ public final class ActivityManager {
         ActivityDefinitionSpec spec = specOpt.get();
 
         Entity rawNpc = level.getEntity(targetNpcId);
-        if (!(rawNpc instanceof LivingEntity npc) || !McaCompat.isMcaVillager(npc)) {
+        if (!(rawNpc instanceof LivingEntity npc) || !McaCompat.isMcaVillager(npc)
+                || player.distanceToSqr(npc) > 12.0 * 12.0) {
             player.sendSystemMessage(Component.translatable("msg.mcaactivities.no_nearby_npc"));
             return false;
         }
@@ -378,11 +388,16 @@ public final class ActivityManager {
 
         List<UUID> guests = new ArrayList<>();
         guests.add(npc.getUUID());
+        int effectiveMax = Math.max(spec.minParticipants(),
+                Math.min(spec.maxParticipants(), ActivitiesConfig.COMMON.maxGroupSize.get()));
         if (extraGuestIds != null) {
             for (UUID g : extraGuestIds) {
-                if (guests.size() + 1 >= spec.maxParticipants()) break;
+                if (guests.size() + 1 >= effectiveMax) break;
                 Entity ge = level.getEntity(g);
-                if (ge instanceof LivingEntity gle && McaCompat.isMcaVillager(gle) && !isEntityInActivity(g)) {
+                if (ge instanceof LivingEntity gle && McaCompat.isMcaVillager(gle)
+                        && !isEntityInActivity(g)
+                        && player.distanceToSqr(gle) <= 16.0 * 16.0
+                        && (ecosystem == null || ecosystem.isNpcEligibleForActivity(level, gle, player))) {
                     guests.add(g);
                 }
             }
@@ -442,13 +457,14 @@ public final class ActivityManager {
                 UUID.randomUUID(), spec.id(), inv.getSenderId(), false, spec.persistencePolicy(), now);
         inst.setLocation(inv.getProposedLocation());
 
+        int maxGroup = ActivitiesConfig.COMMON.maxGroupSize.get();
         for (UUID uid : inv.getAcceptedIds()) {
             if (isEntityInActivity(uid)) continue;
             Entity e = findEntityAcrossLevels(server, uid);
             if (!(e instanceof LivingEntity le) || !le.isAlive()) continue;
             boolean npc = !(e instanceof ServerPlayer);
             ParticipantRole role = uid.equals(inv.getSenderId()) ? ParticipantRole.ORGANIZER : ParticipantRole.PARTICIPANT;
-            if (!GroupParticipationRules.canJoin(spec, inst, role)) continue;
+            if (!GroupParticipationRules.canJoin(spec, inst, role, maxGroup)) continue;
             inst.putParticipant(new ActivityParticipantRecord(uid, npc, le.getDisplayName().getString(),
                     role, ParticipantState.ACCEPTED, now));
         }
@@ -471,7 +487,9 @@ public final class ActivityManager {
         if (data.activities().size() >= ActivitiesConfig.COMMON.maxConcurrentActivities.get()) {
             return Optional.empty();
         }
-        if (participants.size() < spec.minParticipants() || participants.size() > spec.maxParticipants()) {
+        int effectiveMax = Math.max(spec.minParticipants(),
+                Math.min(spec.maxParticipants(), ActivitiesConfig.COMMON.maxGroupSize.get()));
+        if (participants.size() < spec.minParticipants() || participants.size() > effectiveMax) {
             return Optional.empty();
         }
         for (LivingEntity le : participants) {
@@ -523,7 +541,7 @@ public final class ActivityManager {
                     seatIdx++;
                 }
                 boolean sitAtTarget = shouldSit && LocationDiscoveryService.isSeatableBlock(level.getBlockState(target));
-                npcController.assignNpc(pr.getParticipantId(), inst.getInstanceId(), target, sitAtTarget, yaw);
+                npcController.assignNpc(level, pr.getParticipantId(), inst.getInstanceId(), target, sitAtTarget, yaw);
             } else if (!pr.isNpc()) {
                 // For tabletop games, require the player to actually be present near the board before first turn/clock starts.
                 if (spec.supportsTabletopGame() && loc != null) {
@@ -755,26 +773,35 @@ public final class ActivityManager {
         }
 
         if (!quiet && rng.nextDouble() < 0.35 && ecosystem != null) {
-            String situation = switch (id) {
-                case "mcaactivities:fishing_together" -> "active_fishing";
-                case "mcaactivities:share_meal", "mcaactivities:picnic" -> "active_meal";
-                case "mcaactivities:take_a_walk" -> "active_walk";
-                case "mcaactivities:tavern_gathering" -> "active_tavern";
-                default -> "active_quiet";
-            };
-            Optional<String> lineKey = ecosystem.getDialogueSelector().pick(situation, "", "", false, rng);
-            if (lineKey.isPresent()) {
-                List<UUID> npcs = inst.activeNpcIds();
-                List<UUID> players = inst.activePlayerIds();
-                if (!npcs.isEmpty() && !players.isEmpty()) {
-                    Entity npc = level.getEntity(npcs.get(rng.nextInt(npcs.size())));
-                    Entity pl = level.getEntity(players.get(0));
-                    if (npc != null && pl instanceof ServerPlayer sp) {
+            List<UUID> npcs = inst.activeNpcIds();
+            List<UUID> players = inst.activePlayerIds();
+            if (!npcs.isEmpty() && !players.isEmpty()) {
+                Entity npc = level.getEntity(npcs.get(rng.nextInt(npcs.size())));
+                Entity pl = level.getEntity(players.get(0));
+                if (npc != null && pl instanceof ServerPlayer sp) {
+                    String situation = switch (id) {
+                        case "mcaactivities:fishing_together" -> "fishing";
+                        case "mcaactivities:share_meal", "mcaactivities:picnic" -> "meal";
+                        case "mcaactivities:take_a_walk" -> "walk";
+                        case "mcaactivities:tavern_gathering" -> "tavern";
+                        default -> "quiet";
+                    };
+                    String personality = McaCompat.getPersonalityName(npc);
+                    String relBand = computeRelationshipBand(level, npc, sp);
+                    Optional<String> lineKey = ecosystem.getDialogueSelector().pick(situation, personality, relBand, false, rng);
+                    if (lineKey.isPresent()) {
                         McaCompat.sayToPlayer(npc, sp, Component.translatable(lineKey.get()));
                     }
                 }
             }
         }
+    }
+
+    private static String computeRelationshipBand(ServerLevel level, Entity npc, ServerPlayer player) {
+        if (McaCompat.isRomanticOrSpouse(npc, player)) return "romantic";
+        if (McaCompat.areFamily(level, npc.getUUID(), player.getUUID())) return "family";
+        if (McaCompat.getHearts(npc, player) >= 40) return "friend";
+        return "acquaintance";
     }
 
     private void advanceWalkWaypoints(ServerLevel level, ActivityInstanceState inst, BlockPos origin) {
@@ -920,7 +947,8 @@ public final class ActivityManager {
             Optional<ActivityDefinitionSpec> specOpt = registry.get(inst.getDefinitionId());
             if (specOpt.isEmpty()) continue;
             ActivityDefinitionSpec spec = specOpt.get();
-            if (!GroupParticipationRules.canJoin(spec, inst, ParticipantRole.PARTICIPANT)) continue;
+            if (!GroupParticipationRules.canJoin(spec, inst, ParticipantRole.PARTICIPANT,
+                    ActivitiesConfig.COMMON.maxGroupSize.get())) continue;
 
             inst.putParticipant(new ActivityParticipantRecord(
                     player.getUUID(), false, player.getName().getString(),
@@ -1084,15 +1112,12 @@ public final class ActivityManager {
                 || spec.supportsTabletopGame();
     }
 
-    private static ServerLevel resolveLevel(MinecraftServer server, LocationAnchorSnapshot loc) {
+    public static ServerLevel resolveLevel(MinecraftServer server, LocationAnchorSnapshot loc) {
         if (server == null) return null;
         if (loc == null || loc.dimensionId() == null || loc.dimensionId().isBlank()) return server.overworld();
         ResourceLocation rl = ResourceLocation.tryParse(loc.dimensionId());
-        if (rl == null) return server.overworld();
-        for (ServerLevel lvl : server.getAllLevels()) {
-            if (lvl.dimension().location().equals(rl)) return lvl;
-        }
-        return server.overworld();
+        if (rl == null) return null;
+        return server.getLevel(ResourceKey.create(Registries.DIMENSION, rl));
     }
 
     private static Entity findEntityAcrossLevels(MinecraftServer server, UUID id) {

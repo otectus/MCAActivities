@@ -171,6 +171,16 @@ public final class NpcPreferenceProfile {
     public static NpcPreferenceProfile createSeeded(UUID npcId, String personality, String profession,
                                                     Set<String> mcaTraits, Set<String> conversationInterests,
                                                     String culturalTag) {
+        return createSeeded(npcId, personality, profession, mcaTraits, conversationInterests, culturalTag, Map.of());
+    }
+
+    /**
+     * Deterministically generates a coherent, non-stereotyped baseline profile from existing MCA/companion data
+     * plus optional datapack profession defaults.
+     */
+    public static NpcPreferenceProfile createSeeded(UUID npcId, String personality, String profession,
+                                                    Set<String> mcaTraits, Set<String> conversationInterests,
+                                                    String culturalTag, Map<String, Double> professionDefaults) {
         NpcPreferenceProfile profile = new NpcPreferenceProfile(npcId);
         long seed = npcId.getMostSignificantBits() ^ (npcId.getLeastSignificantBits() * 31L);
         Random rng = new Random(seed);
@@ -180,9 +190,9 @@ public final class NpcPreferenceProfile {
             profile.putBaseline(axis, base);
         }
 
-        String p = personality == null ? "" : personality.trim().toLowerCase(Locale.ROOT);
+        String p = PersonalityNormalizer.normalize(personality);
         switch (p) {
-            case "introverted", "shy", "peaceful", "gloomy", "sensitive" -> {
+            case "introverted", "peaceful", "gloomy", "sensitive" -> {
                 nudge(profile, PreferenceAxis.QUIET_COMPANIONSHIP, 0.22);
                 nudge(profile, PreferenceAxis.FISHING, 0.16);
                 nudge(profile, PreferenceAxis.READING, 0.18);
@@ -191,7 +201,7 @@ public final class NpcPreferenceProfile {
                 nudge(profile, PreferenceAxis.SOCIAL_GATHERINGS, -0.14);
                 profile.setPreferredGroupSize(2);
             }
-            case "extroverted", "upbeat", "peppy", "witty", "playful", "friendly" -> {
+            case "extroverted", "upbeat", "peppy", "playful", "friendly", "flirty" -> {
                 nudge(profile, PreferenceAxis.SOCIAL_GATHERINGS, 0.24);
                 nudge(profile, PreferenceAxis.DICE, 0.18);
                 nudge(profile, PreferenceAxis.STORYTELLING, 0.18);
@@ -199,14 +209,14 @@ public final class NpcPreferenceProfile {
                 nudge(profile, PreferenceAxis.FOOD_AND_COOKING, 0.12);
                 profile.setPreferredGroupSize(4);
             }
-            case "relaxed", "lazy" -> {
+            case "relaxed" -> {
                 nudge(profile, PreferenceAxis.QUIET_COMPANIONSHIP, 0.18);
                 nudge(profile, PreferenceAxis.FISHING, 0.20);
                 nudge(profile, PreferenceAxis.NATURE, 0.16);
                 nudge(profile, PreferenceAxis.OUTDOOR_RECREATION, 0.12);
                 profile.setPreferredGroupSize(2);
             }
-            case "confident", "greedy", "crabby", "grumpy" -> {
+            case "confident", "greedy", "crabby" -> {
                 nudge(profile, PreferenceAxis.COMPETITIVE_GAMES, 0.20);
                 nudge(profile, PreferenceAxis.CHESS, 0.16);
                 nudge(profile, PreferenceAxis.DICE, 0.14);
@@ -219,6 +229,16 @@ public final class NpcPreferenceProfile {
                 profile.setPreferredGroupSize(2);
             }
             default -> profile.setPreferredGroupSize(2 + rng.nextInt(2));
+        }
+
+        if (professionDefaults != null && !professionDefaults.isEmpty()) {
+            for (Map.Entry<String, Double> entry : professionDefaults.entrySet()) {
+                String axis = PreferenceAxis.normalize(entry.getKey());
+                if (!axis.isEmpty() && entry.getValue() != null) {
+                    double current = profile.baseline.getOrDefault(axis, 0.45);
+                    profile.putBaseline(axis, (current * 0.4) + (clamp(entry.getValue(), MIN_WEIGHT, MAX_WEIGHT) * 0.6));
+                }
+            }
         }
 
         String prof = profession == null ? "" : profession.trim().toLowerCase(Locale.ROOT);

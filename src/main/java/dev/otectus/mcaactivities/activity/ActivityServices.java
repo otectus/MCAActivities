@@ -70,6 +70,8 @@ public final class ActivityServices {
         default void onChunkUnloaded(ServerLevel level, int chunkX, int chunkZ) {}
 
         default void onActivityAssembled(ServerLevel level, UUID matchId) {}
+
+        default java.util.Set<UUID> activeRematchMatchIds() { return java.util.Set.of(); }
     }
 
     public interface EcosystemView {
@@ -83,5 +85,7 @@ public final class ActivityServices {
         boolean hasHistoricalMemory(ServerLevel level, UUID npcId, UUID playerId);
         void registerActivityQuestHook(MinecraftServer server, ServerPlayer player, ResourceLocation activityId, UUID npcId);
         boolean isQuestIntegrationActive();
+        default boolean maySocialize(LivingEntity npc, ServerPlayer player) { return true; }
+        default boolean isNpcEligibleForActivity(ServerLevel level, LivingEntity npc, ServerPlayer player) { return true; }
     }
 }

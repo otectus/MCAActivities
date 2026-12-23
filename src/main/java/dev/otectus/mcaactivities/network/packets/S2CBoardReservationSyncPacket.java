@@ -14,13 +14,14 @@ import java.util.function.Supplier;
 
 /**
  * Compact dimension-scoped sync of currently reserved tabletop boards and paired chess clocks
- * so the client suppresses TTC native interaction packets/prediction ONLY on reserved positions.
+ * so the client suppresses TTC native interaction packets/prediction ONLY on reserved positions,
+ * while distinguishing participants from spectators cleanly (MA-011).
  */
 public record S2CBoardReservationSyncPacket(
         String dimensionId,
         List<SpotDto> spots
 ) {
-    public record SpotDto(BlockPos pos, boolean isClock, String gameId, UUID matchId, String kind) {}
+    public record SpotDto(BlockPos pos, boolean isClock, String gameId, UUID matchId, String kind, boolean isParticipant) {}
 
     public static void encode(S2CBoardReservationSyncPacket p, FriendlyByteBuf buf) {
         buf.writeUtf(p.dimensionId == null ? "" : p.dimensionId, 64);
@@ -33,6 +34,7 @@ public record S2CBoardReservationSyncPacket(
             buf.writeUtf(s.gameId(), 64);
             buf.writeUUID(s.matchId());
             buf.writeUtf(s.kind(), 24);
+            buf.writeBoolean(s.isParticipant());
         }
     }
 
@@ -41,7 +43,9 @@ public record S2CBoardReservationSyncPacket(
         int count = Math.min(128, Math.max(0, buf.readVarInt()));
         List<SpotDto> spots = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            spots.add(new SpotDto(buf.readBlockPos(), buf.readBoolean(), buf.readUtf(64), buf.readUUID(), buf.readUtf(24)));
+            spots.add(new SpotDto(
+                    buf.readBlockPos(), buf.readBoolean(), buf.readUtf(64),
+                    buf.readUUID(), buf.readUtf(24), buf.readBoolean()));
         }
         return new S2CBoardReservationSyncPacket(dim, List.copyOf(spots));
     }

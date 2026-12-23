@@ -362,7 +362,8 @@ public final class BoardReservationService {
                     false,
                     r.gameId(),
                     r.matchId() != null ? r.matchId() : r.ownerId(),
-                    r.kind().name()
+                    r.kind().name(),
+                    r.actorIds()
             ));
             if (r.pairedClockKey() != null && r.pairedClockKey().dimensionId().equals(dimensionId)) {
                 out.add(new ReservedSpotView(
@@ -370,14 +371,16 @@ public final class BoardReservationService {
                         true,
                         r.gameId(),
                         r.matchId() != null ? r.matchId() : r.ownerId(),
-                        r.kind().name()
+                        r.kind().name(),
+                        r.actorIds()
                 ));
             }
         }
         return out;
     }
 
-    public record ReservedSpotView(BlockPos pos, boolean isClock, String gameId, UUID matchId, String kind) {}
+    public record ReservedSpotView(BlockPos pos, boolean isClock, String gameId, UUID matchId, String kind,
+                                   Set<UUID> actorIds) {}
 
     private void index(Reservation r) {
         byBoard.put(r.boardKey(), r);

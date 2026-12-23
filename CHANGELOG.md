@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.2.1] - 2026-12-23
+
+Maintenance, gameplay reliability, and ecosystem compatibility release for **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)**.
+
+### Improved
+- **MCA Reborn 7.7.x Personality & Compatibility Support**:
+  - Normalized namespaced MCA 7.7+ personality IDs (such as `mca:friendly` and `mca:introverted`) and legacy aliases across villager preference seeding, tabletop AI playstyles, activity dialogue selection, and localized UI labels in the Activity Selection and Activity Journal screens.
+  - Replaced MCA's side-effecting `shouldGrieve` reflection lookup with non-mutating Brain activity inspection (`Activity.PANIC` and `mca:grieve`), and verified runtime binding coverage through MCA Reborn `7.7.6+1.20.1`.
+- **Cross-Mod Companion Alignment & Cooperative Actor Leases**:
+  - Rebuilt against updated companion APIs: **MCA: Reputation `0.7.3`**, **MCA: Kingdoms `0.6.2`**, **MCA: Quests `2.0.6`**, and **MCA: Crime `1.0.6`** (retaining **Townstead `0.8.0`** API).
+  - Active villagers now publish the `mcaactivities:active` lease marker and step aside immediately when preempted by higher-priority companion leases (`mcacrime:detained`, `mcakingdoms:duty`, `mcaquests:escort`), with emergency, crime, and preemption interruptions exempt from negative relationship penalties.
+  - Resolved canonical character UUIDs for **MCA: Mob Compatibility** actors across preferences, memories, social consequences, and pair cooldowns, and respected `maySocialize` during autonomous gathering selection.
+- **Datapacks & Performance**:
+  - Wired `data/<namespace>/mcaactivities/preferences/*.json` profession defaults into villager preference seeding, and ensured datapack stories and dialogue replace built-in fallbacks instead of duplicating them on reload.
+  - Staggered per-NPC threat/detention scans, switched location discovery caching to bounded LRU eviction, and cached parsed chess positions on `ChessboardBlockEntity` to avoid per-frame FEN parsing.
+
+### Fixed
+- **Temporary Visual Props & Death Recovery**:
+  - Stamped temporary activity props with `mca_suite:temporary_prop` / `mca:temporary` and persisted displaced held items in entity data, restoring original items at `EventPriority.HIGHEST` before death loot runs and on entity reload after chunk unloads or crashes. Irreversible death withdrawal now runs at `EventPriority.LOWEST` only on uncanceled deaths.
+- **Tabletop Games, Table Top Craft & Board Safety**:
+  - Fixed piston push chains moving or breaking reserved tabletop boards or paired chess clocks by canceling pistons whose full structure resolution affects a reserved block.
+  - Fixed Table Top Craft pawn promotions stalling on the latched `waitingForPromotion` flag instead of committing once the piece slide timer finishes.
+  - Fixed spectator and paired chess clock clicks on reserved boards being swallowed silently on the client, and added active match state resync when a player logs back in.
+  - Added automatic cleanup for finished-match rematch HUD prompts (after 30 seconds or walking more than 24 blocks away), dynamic keybind tokens (`{BOARD_KEY}`, `{QUICK_KEY}`) and full localization on HUD/Chess badges, and aligned `ChessScreen` panel layout.
+  - Revalidated requester and villager availability, leases, and proximity before consuming rematch state; enforced `enableDiceGame`, `maxGroupSize`, NPC eligibility, and table reservation on Tavern Dice; rejected out-of-bounds chess squares, invalid promotion characters, and stale `<= 0` revisions server-side.
+- **Activities, Invitations, Seating & Dimensions**:
+  - Enabled autonomous recreation scheduling, NPC-initiated invitations, and scheduled invitation reminders across all loaded dimensions rather than only the Overworld, and used exact dimension lookup when recovering saved activities.
+  - Scoped seating occupancy by `(dimension, BlockPos)`, auto-evicted stale seats on entity removal, used collision-safe dismount positions, honored external `SeatingProvider` offsets and `mcaactivities:seating` / `mcaactivities:game_tables` block tags, and stopped treating top slabs or upside-down stairs as seats.
+  - Fixed accepting a future-scheduled invitation launching immediately instead of waiting until the scheduled tick, added Activity Journal controls for postponed (`Accept`/`Decline`) and accepted (`Cancel`) invitations, enforced sender/invitee authorization on invitation actions, and enforced `maxGroupSize` and `pairActivityCooldownTicks` consistently.
+  - Added cleanup hooks when breaking `ActivityMarkerBlock` or `PicnicBlanketBlock`, enforced actual MCA building bounds (explicitly excluding private houses) for autonomous `DESIGNATED_VENUES` tabletop play, mapped Townstead dining/kitchen/bakery halls to `dining_area`, and stopped `/activities reload` from forcing the Activity Journal open for all players.
+  - Applied `matchHistoryRetention`, persisted NPC invite cooldowns and fishing windows across restarts, and pruned expired terminal matches while keeping active rematch contexts intact.
+
 ## [0.1.0] - 2026-12-23
 
 Initial public release of **MCA: Activities** for **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)** with shared pure-Java core support for **Minecraft 1.21.1 (NeoForge `21.1.268`, Java 21)**.

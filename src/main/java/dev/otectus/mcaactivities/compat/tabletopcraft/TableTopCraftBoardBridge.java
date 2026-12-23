@@ -190,7 +190,14 @@ public final class TableTopCraftBoardBridge implements TabletopBoardBridge {
         return isBoardAnimationOrPromoBusy(level, pos);
     }
 
-    public boolean isBoardAnimationOrPromoBusy(ServerLevel level, BlockPos pos) {
+    @Override
+    public boolean isBoardAnimationTimerActive(ServerLevel level, BlockPos pos, ResourceLocation gameId) {
+        if (!CHESS_ID.equals(gameId)) return false;
+        return isBoardAnimationTimerActive(level, pos);
+    }
+
+    /** True only while TTC's {@code doingAnimationTimer > 0L} (ignores latched {@code waitingForPromotion}, MA-012). */
+    public boolean isBoardAnimationTimerActive(ServerLevel level, BlockPos pos) {
         if (level == null || pos == null || !level.isLoaded(pos) || !isConfigEnabled()) return false;
         var r = TableTopCraftBinding.live();
         if (!r.isFeatureBound(TableTopCraftBinding.Feature.CHESS_CORE)) return false;
@@ -199,12 +206,30 @@ public final class TableTopCraftBoardBridge implements TabletopBoardBridge {
         if (be == null || chessCls == null || !chessCls.isInstance(be)) return false;
         try {
             long timer = (long) r.handle(TableTopCraftBinding.CHESS_ANIM_TIMER_GET).invoke(be);
-            boolean promo = (boolean) r.handle(TableTopCraftBinding.CHESS_GET_WAIT_PROMO).invoke(be);
-            return timer > 0L || promo;
+            return timer > 0L;
         } catch (Throwable t) {
-            LOG.debug("Failed to inspect TTC chess busy state at {}", pos, t);
+            LOG.debug("Failed to inspect TTC chess animation timer at {}", pos, t);
             return false;
         }
+    }
+
+    public boolean isWaitingForPromotion(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || !level.isLoaded(pos) || !isConfigEnabled()) return false;
+        var r = TableTopCraftBinding.live();
+        if (!r.isFeatureBound(TableTopCraftBinding.Feature.CHESS_CORE)) return false;
+        BlockEntity be = level.getBlockEntity(pos);
+        Class<?> chessCls = r.cls(TableTopCraftBinding.CHESS_BE_CLASS);
+        if (be == null || chessCls == null || !chessCls.isInstance(be)) return false;
+        try {
+            return (boolean) r.handle(TableTopCraftBinding.CHESS_GET_WAIT_PROMO).invoke(be);
+        } catch (Throwable t) {
+            LOG.debug("Failed to inspect TTC chess promotion latch at {}", pos, t);
+            return false;
+        }
+    }
+
+    public boolean isBoardAnimationOrPromoBusy(ServerLevel level, BlockPos pos) {
+        return isBoardAnimationTimerActive(level, pos) || isWaitingForPromotion(level, pos);
     }
 
     @Override

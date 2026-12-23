@@ -2,6 +2,7 @@ package dev.otectus.mcaactivities.block;
 
 import dev.otectus.mcaactivities.block.entity.ActivityMarkerBlockEntity;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -41,5 +42,15 @@ public class ActivityMarkerBlock extends Block implements EntityBlock {
             if (h != null) h.onActivityMarkerUse(sp, pos, player.isShiftKeyDown());
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean isMoving) {
+        if (!state.is(newState.getBlock()) && level instanceof ServerLevel sl) {
+            ServerInteractionRouter.Handler h = ServerInteractionRouter.getHandler();
+            if (h != null) h.onMarkerRemoved(sl, pos);
+        }
+        super.onRemove(state, level, pos, newState, isMoving);
     }
 }

@@ -1,16 +1,20 @@
 package dev.otectus.mcaactivities.compat.mca;
 
+import dev.otectus.mcaactivities.core.lifecycle.PersonalityNormalizer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Vec3i;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.schedule.Activity;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -27,6 +31,9 @@ import java.util.UUID;
  */
 public final class McaCompat {
     public static final String HOSTILE_PROXY_TAG = "mcamobcompat_hostile";
+    private static final ResourceLocation MCA_GRIEVE_ACTIVITY_ID = new ResourceLocation("mca", "grieve");
+    private static volatile boolean grieveActivityResolved;
+    private static volatile Activity cachedGrieveActivity;
 
     public record McaBuildingView(int id, String type, BlockPos center, BlockPos pos0, BlockPos pos1) {}
     public record McaVillageView(int id, String name, BlockPos center, int population, List<McaBuildingView> buildings) {}
@@ -57,10 +64,22 @@ public final class McaCompat {
             Object brain = McaHandles.GET_VILLAGER_BRAIN.invoke(villager);
             if (brain == null) return "";
             Object p = McaHandles.BRAIN_GET_PERSONALITY.invoke(brain);
-            return p == null ? "" : p.toString().toLowerCase();
+            return normalizePersonalityObject(p);
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    /**
+     * Extracts and normalizes an MCA Personality instance across MCA 7.6 (enum),
+     * 7.7.x (registry-backed {@code "mca:<id>"}), and 7.8.x.
+     */
+    public static String normalizePersonalityObject(Object personality) {
+        if (personality == null) return "";
+        if (personality instanceof Enum<?> e) {
+            return PersonalityNormalizer.normalize(e.name());
+        }
+        return PersonalityNormalizer.normalize(personality.toString());
     }
 
     public static String getProfessionId(Entity villager) {
@@ -114,14 +133,48 @@ public final class McaCompat {
         if (!isMcaVillager(villager)) return false;
         try {
             Object brain = McaHandles.GET_VILLAGER_BRAIN.invoke(villager);
-            if (brain == null) return false;
-            boolean panic = (boolean) McaHandles.BRAIN_IS_PANICKING.invoke(brain);
-            boolean grieve = McaHandles.resolution().has(McaBinding.BRAIN_SHOULD_GRIEVE)
-                    && (boolean) McaHandles.BRAIN_SHOULD_GRIEVE.invoke(brain);
-            return panic || grieve;
+            if (brain != null && (boolean) McaHandles.BRAIN_IS_PANICKING.invoke(brain)) {
+                return true;
+            }
+            if (villager instanceof LivingEntity le) {
+                return isBrainPanickingOrGrieving(le);
+            }
+            return false;
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * Non-mutating check against Minecraft Brain activities for active panic or MCA grieving.
+     * Never calls MCA's mutating/removed {@code VillagerBrain#shouldGrieve()}.
+     */
+    public static boolean isBrainPanickingOrGrieving(LivingEntity entity) {
+        if (entity == null) return false;
+        var brain = entity.getBrain();
+        if (brain.isActive(Activity.PANIC)) {
+            return true;
+        }
+        Activity grieve = resolveMcaGrieveActivity();
+        if (grieve != null && brain.isActive(grieve)) {
+            return true;
+        }
+        return brain.getActiveNonCoreActivity()
+                .map(BuiltInRegistries.ACTIVITY::getKey)
+                .map(rl -> "grieve".equals(rl.getPath()) || "panic".equals(rl.getPath()))
+                .orElse(false);
+    }
+
+    private static Activity resolveMcaGrieveActivity() {
+        if (!grieveActivityResolved) {
+            try {
+                cachedGrieveActivity = BuiltInRegistries.ACTIVITY.getOptional(MCA_GRIEVE_ACTIVITY_ID).orElse(null);
+            } catch (Throwable ignored) {
+                cachedGrieveActivity = null;
+            }
+            grieveActivityResolved = true;
+        }
+        return cachedGrieveActivity;
     }
 
     public static boolean hasChoreOrFollowOrStay(Entity villager) {
@@ -267,6 +320,10 @@ public final class McaCompat {
             if (res == null) return Optional.empty();
             Object hOpt = McaHandles.RESIDENCY_GET_HOME.invoke(res);
             if (hOpt instanceof Optional<?> opt && opt.isPresent() && opt.get() instanceof GlobalPos gp) {
+                if (villager.level() != null && gp.dimension() != null
+                        && !gp.dimension().equals(villager.level().dimension())) {
+                    return Optional.empty();
+                }
                 return Optional.of(gp.pos());
             }
         } catch (Throwable ignored) {

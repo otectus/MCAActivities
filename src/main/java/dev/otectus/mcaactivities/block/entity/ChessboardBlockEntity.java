@@ -1,5 +1,6 @@
 package dev.otectus.mcaactivities.block.entity;
 
+import dev.otectus.mcaactivities.core.game.chess.ChessPosition;
 import dev.otectus.mcaactivities.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -13,9 +14,11 @@ import java.util.UUID;
 
 public class ChessboardBlockEntity extends BlockEntity {
     private UUID activeMatchId;
-    private String fenSnapshot = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    private String fenSnapshot = ChessPosition.START_FEN;
     private int lastFrom = -1;
     private int lastTo = -1;
+    private transient String cachedFen;
+    private transient ChessPosition cachedPosition;
 
     public ChessboardBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.CHESSBOARD.get(), pos, state);
@@ -25,8 +28,10 @@ public class ChessboardBlockEntity extends BlockEntity {
 
     public void setActiveMatch(UUID matchId, String fen, int from, int to) {
         this.activeMatchId = matchId;
-        if (fen != null && !fen.isBlank()) {
+        if (fen != null && !fen.isBlank() && !fen.equals(this.fenSnapshot)) {
             this.fenSnapshot = fen;
+            this.cachedFen = null;
+            this.cachedPosition = null;
         }
         this.lastFrom = from;
         this.lastTo = to;
@@ -50,6 +55,28 @@ public class ChessboardBlockEntity extends BlockEntity {
     public int getLastFrom() { return lastFrom; }
     public int getLastTo() { return lastTo; }
 
+    /**
+     * Returns the parsed {@link ChessPosition} cached against {@link #fenSnapshot} so
+     * {@code ChessboardBlockEntityRenderer} performs zero FEN parses per steady render frame (MA-017).
+     */
+    public ChessPosition getCachedPosition() {
+        String fen = this.fenSnapshot;
+        if (fen == null || fen.isBlank()) {
+            return null;
+        }
+        if (fen.equals(this.cachedFen) && this.cachedPosition != null) {
+            return this.cachedPosition;
+        }
+        try {
+            ChessPosition parsed = ChessPosition.fromFen(fen);
+            this.cachedFen = fen;
+            this.cachedPosition = parsed;
+            return parsed;
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     @Override
     protected void saveAdditional(CompoundTag tag) {
         super.saveAdditional(tag);
@@ -65,8 +92,12 @@ public class ChessboardBlockEntity extends BlockEntity {
     public void load(CompoundTag tag) {
         super.load(tag);
         activeMatchId = tag.hasUUID("ActiveMatchId") ? tag.getUUID("ActiveMatchId") : null;
-        fenSnapshot = tag.contains("Fen") ? tag.getString("Fen")
-                : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        String loadedFen = tag.contains("Fen") ? tag.getString("Fen") : ChessPosition.START_FEN;
+        if (!loadedFen.equals(this.fenSnapshot)) {
+            this.fenSnapshot = loadedFen;
+            this.cachedFen = null;
+            this.cachedPosition = null;
+        }
         lastFrom = tag.contains("LastFrom") ? tag.getInt("LastFrom") : -1;
         lastTo = tag.contains("LastTo") ? tag.getInt("LastTo") : -1;
     }

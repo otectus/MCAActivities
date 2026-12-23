@@ -152,6 +152,14 @@ public interface TabletopBoardBridge {
         return false;
     }
 
+    /**
+     * True ONLY while a timed piece-slide animation timer is still counting down (excluding
+     * post-slide promotion latches so authoritative promotions commit immediately on timer == 0, MA-012).
+     */
+    default boolean isBoardAnimationTimerActive(ServerLevel level, BlockPos pos, ResourceLocation gameId) {
+        return isBoardBusy(level, pos, gameId);
+    }
+
     /** Applies a single validated move using the board's native move/animation path where supported. */
     default MoveApplyResult applyTypedMove(ServerLevel level, BlockPos pos, MoveCommand command) {
         boolean ok = writeBoardState(level, pos, command.gameId(), command.expectedPostState(),

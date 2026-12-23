@@ -3,6 +3,7 @@ package dev.otectus.mcaactivities.game;
 import dev.otectus.mcaactivities.activity.ActivityManager;
 import dev.otectus.mcaactivities.activity.ActivityRegistryImpl;
 import dev.otectus.mcaactivities.activity.ActivityServices;
+import dev.otectus.mcaactivities.ai.ActivityNpcController;
 import dev.otectus.mcaactivities.api.TabletopBoardBridge;
 import dev.otectus.mcaactivities.block.entity.ChessboardBlockEntity;
 import dev.otectus.mcaactivities.block.entity.GameTableBlockEntity;
@@ -24,6 +25,7 @@ import dev.otectus.mcaactivities.core.game.chess.ChessMoveGenerator;
 import dev.otectus.mcaactivities.core.game.chess.ChessPosition;
 import dev.otectus.mcaactivities.core.game.chess.PieceColor;
 import dev.otectus.mcaactivities.core.game.chess.PieceType;
+import dev.otectus.mcaactivities.core.game.chess.Square;
 import dev.otectus.mcaactivities.core.game.chess.ai.ChessDifficulty;
 import dev.otectus.mcaactivities.core.game.chess.ai.ChessDrawPolicy;
 import dev.otectus.mcaactivities.core.game.chess.ai.ChessSearchEngine;
@@ -57,7 +59,9 @@ import dev.otectus.mcaactivities.registry.ModBlocks;
 import dev.otectus.mcaactivities.registry.ModSounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -107,6 +111,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     private static final ResourceLocation TTT_RL = new ResourceLocation(TabletopGameId.TIC_TAC_TOE);
     private static final ResourceLocation DICE_RL = new ResourceLocation(TabletopGameId.TAVERN_DICE);
     private static final int MAX_REMATCH_CACHE = 32;
+    private static final long REMATCH_WINDOW_TICKS = 6000L; // 5 minutes
+    private static final long TERMINAL_HUD_TTL_TICKS = 600L; // 30 seconds or until walk-away (>24 blocks)
+
+    private record TerminalHudTracker(UUID matchId, long expiresTick, String dimId, BlockPos anchorPos) {}
 
     public interface GameEventHook {
         void onGameStarted(ServerLevel level, UUID instanceId, ResourceLocation gameId, UUID matchId, List<UUID> players);
@@ -144,7 +152,8 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             boolean practiceMatch,
             BoardReservationService.BoardKey clockKey,
             boolean whiteOnLeftClock,
-            long initialClockMs
+            long initialClockMs,
+            long expiresTick
     ) {}
 
     private final AsyncGameWorker aiWorker = new AsyncGameWorker();
@@ -163,11 +172,13 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     private final Map<UUID, Long> npcDialogueCooldownTick = new HashMap<>();
     private final Map<UUID, String> lastMismatchByMatch = new LinkedHashMap<>();
     private final Map<UUID, RematchContext> rematchContexts = new LinkedHashMap<>();
+    private final Map<UUID, TerminalHudTracker> terminalRematchHuds = new HashMap<>();
 
     private StakesContract stakesContract = StakesContract.NO_OP;
     private volatile GameEventHook gameEventHook;
     private volatile ActivityRegistryImpl registry;
     private volatile InvitationManager invitations;
+    private volatile ActivityServices.EcosystemView ecosystem;
     private volatile String lastMismatchSummary = "none";
 
     public TabletopGameManager(LocationDiscoveryService locations,
@@ -180,8 +191,19 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     }
 
     public void setDependencies(ActivityRegistryImpl registry, InvitationManager invitations) {
+        setDependencies(registry, invitations, null);
+    }
+
+    public void setDependencies(ActivityRegistryImpl registry, InvitationManager invitations,
+                                ActivityServices.EcosystemView ecosystem) {
         this.registry = registry;
         this.invitations = invitations;
+        this.ecosystem = ecosystem;
+    }
+
+    @Override
+    public Set<UUID> activeRematchMatchIds() {
+        return Set.copyOf(rematchContexts.keySet());
     }
 
     public void setStakesContract(StakesContract contract) {
@@ -220,6 +242,7 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
         lastClockSyncedSecKey.clear();
         npcDialogueCooldownTick.clear();
         rematchContexts.clear();
+        terminalRematchHuds.clear();
     }
 
     // --- TtcGuardRegistry.MutationGuard (Server-Thread Mixin Authority) ---
@@ -516,7 +539,7 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             int dist = (int) Math.round(Math.sqrt(npc.blockPosition().distSqr(boardPos)));
             NpcGameProfile prof = data.getOrCreateNpcGameProfile(npc.getUUID());
             ChessDifficulty skill = prof.resolveDifficulty(gameId, serverCap, null, false, fallbackDiff,
-                    McaCompat.getPersonalityName(npc), McaCompat.getProfessionId(npc), Set.of());
+                    McaCompat.getPersonalityName(npc), McaCompat.getProfessionId(npc), McaCompat.getTraitIds(npc));
 
             boolean eligible = true;
             String reasonKey = "reason.mcaactivities.accepted";
@@ -1038,6 +1061,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     }
 
     public UUID startQuickDiceWithPlayer(ServerPlayer player, List<LivingEntity> nearbyNpcs, BlockPos tablePos) {
+        if (!safeConfigBool(() -> ActivitiesConfig.COMMON.enableDiceGame.get(), true)) {
+            player.displayClientMessage(Component.translatable("reason.mcaactivities.unavailable"), true);
+            return new UUID(0L, 0L);
+        }
         ServerLevel level = player.serverLevel();
         ActivitiesSavedData data = ActivitiesSavedData.get(player.server);
         if (tablePos != null) {
@@ -1055,17 +1082,37 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                     }
                 }
             }
+            BoardReservationService.BoardKey tk = BoardReservationService.BoardKey.of(level, tablePos);
+            if (reservations.isBoardReserved(tk)) {
+                player.displayClientMessage(Component.translatable("msg.mcaactivities.board_busy"), true);
+                return new UUID(0L, 0L);
+            }
         }
         UUID matchId = UUID.randomUUID();
         List<TavernDiceMatchState.Seat> seats = new ArrayList<>();
         seats.add(new TavernDiceMatchState.Seat(player.getUUID(), player.getName().getString(), false, 0.5));
+        int maxSeats = Math.max(2, Math.min(6, safeConfigInt(() -> ActivitiesConfig.COMMON.maxGroupSize.get(), 6)));
         for (LivingEntity npc : nearbyNpcs) {
-            if (seats.size() >= 4) break;
+            if (seats.size() >= maxSeats) break;
+            if (ecosystem != null && !ecosystem.isNpcEligibleForActivity(level, npc, player)) continue;
+            if (reservations.getByActor(npc.getUUID()).isPresent()) continue;
             seats.add(new TavernDiceMatchState.Seat(npc.getUUID(), npc.getDisplayName().getString(), true, 0.4 + rng.nextDouble() * 0.4));
         }
         boolean practice = seats.size() < 2;
         if (practice) {
             seats.add(new TavernDiceMatchState.Seat(UUID.randomUUID(), "Tavern Regular", true, 0.55));
+        }
+        if (tablePos != null) {
+            BoardReservationService.BoardKey tk = BoardReservationService.BoardKey.of(level, tablePos);
+            var resOut = reservations.reserve(
+                    tk, TabletopGameId.TAVERN_DICE, "native", blockRegistryFingerprint(level, tablePos),
+                    BoardReservationService.Kind.ACTIVE_MATCH, matchId, null, matchId,
+                    seats.stream().map(TavernDiceMatchState.Seat::getParticipantId).toList(),
+                    level.getGameTime(), 0L, null, reservations.nextGeneration());
+            if (!resOut.success()) {
+                player.displayClientMessage(Component.translatable("msg.mcaactivities.board_busy"), true);
+                return new UUID(0L, 0L);
+            }
         }
         TavernDiceMatchState match = new TavernDiceMatchState(matchId, seats, new Random());
         data.diceMatches().put(matchId, match);
@@ -1078,6 +1125,7 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             data.matchAnchors().put(matchId, new ActivitiesSavedData.PersistedBoardAnchor(
                     level.dimension().location().toString(), tablePos.getX(), tablePos.getY(), tablePos.getZ()));
             bindNativeGameTable(level, tablePos, matchId);
+            broadcastReservations(level);
         }
         if (gameEventHook != null) {
             gameEventHook.onGameStarted(level, matchId, DICE_RL, matchId,
@@ -1142,7 +1190,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             TicTacToeMatchState m = data.ticTacToeMatches().get(matchId);
             if (m == null) return InteractionResult.SUCCESS;
             if (!m.isParticipant(player.getUUID())) {
-                handleSpectatorClick(player, m.getSpectators(), () -> sendTtcToPlayer(player, m, meta, false));
+                handleSpectatorClick(player, () -> {
+                    m.addSpectator(player.getUUID());
+                    sendTtcToPlayer(player, m, meta, false);
+                });
                 return InteractionResult.SUCCESS;
             }
             int cell = TableTopCraftGeometry.ticTacToeCellFromHit(pos, hitFace, hitLocation);
@@ -1155,7 +1206,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             ConnectFourMatchState m = data.connectFourMatches().get(matchId);
             if (m == null) return InteractionResult.SUCCESS;
             if (!m.isParticipant(player.getUUID())) {
-                handleSpectatorClick(player, m.getSpectators(), () -> sendC4ToPlayer(player, m, meta, false));
+                handleSpectatorClick(player, () -> {
+                    m.addSpectator(player.getUUID());
+                    sendC4ToPlayer(player, m, meta, false);
+                });
                 return InteractionResult.SUCCESS;
             }
             int col = TableTopCraftGeometry.connectFourColumnFromHit(pos, facing, hitFace, hitLocation);
@@ -1168,7 +1222,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             ChessMatchState m = data.chessMatches().get(matchId);
             if (m == null) return InteractionResult.SUCCESS;
             if (!m.isParticipant(player.getUUID())) {
-                handleSpectatorClick(player, m.getSpectators(), () -> sendChessToPlayer(player, m, meta, false));
+                handleSpectatorClick(player, () -> {
+                    m.addSpectator(player.getUUID());
+                    sendChessToPlayer(player, m, meta, false);
+                });
                 return InteractionResult.SUCCESS;
             }
             if (meta != null && meta.hasPendingHumanPromo) {
@@ -1194,9 +1251,87 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
         return InteractionResult.SUCCESS;
     }
 
-    private void handleSpectatorClick(ServerPlayer player, Set<UUID> spectators, Runnable passiveSync) {
+    /** Handles client-routed spectator click on a reserved board (MA-011). */
+    public void handleClientSpectateBoard(ServerPlayer player, BlockPos pos) {
+        if (player == null || pos == null) return;
+        ServerLevel level = player.serverLevel();
+        if (!level.isLoaded(pos) || player.blockPosition().distSqr(pos) > 42.25) return;
+        BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(level, pos);
+        reservations.getByBoard(key).ifPresent(res -> {
+            UUID matchId = res.matchId();
+            if (matchId == null) {
+                player.displayClientMessage(Component.translatable("msg.mcaactivities.board_waiting_assembly"), true);
+                return;
+            }
+            ActivitiesSavedData data = ActivitiesSavedData.get(player.server);
+            ActivitiesSavedData.PersistedMatchMetadata meta = data.matchMeta().get(matchId);
+            if (TabletopGameId.CHESS.equals(res.gameId())) {
+                ChessMatchState m = data.chessMatches().get(matchId);
+                if (m != null && !m.isParticipant(player.getUUID())) {
+                    handleSpectatorClick(player, () -> {
+                        m.addSpectator(player.getUUID());
+                        sendChessToPlayer(player, m, meta, false);
+                    });
+                }
+            } else if (TabletopGameId.CONNECT_FOUR.equals(res.gameId())) {
+                ConnectFourMatchState m = data.connectFourMatches().get(matchId);
+                if (m != null && !m.isParticipant(player.getUUID())) {
+                    handleSpectatorClick(player, () -> {
+                        m.addSpectator(player.getUUID());
+                        sendC4ToPlayer(player, m, meta, false);
+                    });
+                }
+            } else if (TabletopGameId.TIC_TAC_TOE.equals(res.gameId())) {
+                TicTacToeMatchState m = data.ticTacToeMatches().get(matchId);
+                if (m != null && !m.isParticipant(player.getUUID())) {
+                    handleSpectatorClick(player, () -> {
+                        m.addSpectator(player.getUUID());
+                        sendTtcToPlayer(player, m, meta, false);
+                    });
+                }
+            }
+        });
+    }
+
+    /** Handles client-routed click on a paired chess clock (MA-011). */
+    public void handleClientInspectClock(ServerPlayer player, BlockPos pos) {
+        if (player == null || pos == null) return;
+        ServerLevel level = player.serverLevel();
+        if (!level.isLoaded(pos) || player.blockPosition().distSqr(pos) > 42.25) return;
+        BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(level, pos);
+        reservations.getByClock(key).ifPresent(res -> handlePairedClockClick(player, pos, res));
+    }
+
+    /** Re-sends passive snapshots of any active matches involving {@code sp} on login/reconnect (MA-011). */
+    public void resyncActiveMatchesToPlayer(ServerPlayer sp) {
+        if (sp == null) return;
+        ActivitiesSavedData data = ActivitiesSavedData.get(sp.server);
+        UUID pid = sp.getUUID();
+        for (ChessMatchState m : data.chessMatches().values()) {
+            if (!m.getStatus().isTerminal() && (m.isParticipant(pid) || m.getSpectators().contains(pid))) {
+                sendChessToPlayer(sp, m, data.matchMeta().get(m.getMatchId()), false);
+            }
+        }
+        for (ConnectFourMatchState m : data.connectFourMatches().values()) {
+            if (!m.getStatus().isTerminal() && (m.isParticipant(pid) || m.getSpectators().contains(pid))) {
+                sendC4ToPlayer(sp, m, data.matchMeta().get(m.getMatchId()), false);
+            }
+        }
+        for (TicTacToeMatchState m : data.ticTacToeMatches().values()) {
+            if (!m.getStatus().isTerminal() && (m.isParticipant(pid) || m.getSpectators().contains(pid))) {
+                sendTtcToPlayer(sp, m, data.matchMeta().get(m.getMatchId()), false);
+            }
+        }
+    }
+
+    public void onPlayerLoggedOut(UUID playerId) {
+        if (playerId == null) return;
+        terminalRematchHuds.remove(playerId);
+        chessWorldSelections.remove(playerId);
+    }
+
+    private void handleSpectatorClick(ServerPlayer player, Runnable passiveSync) {
         if (safeConfigBool(() -> ActivitiesConfig.COMMON.enableSpectators.get(), true)) {
-            spectators.add(player.getUUID());
             player.displayClientMessage(Component.translatable("game.mcaactivities.not_participant"), true);
             passiveSync.run();
         } else {
@@ -1206,6 +1341,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
 
     private void handleWorldChessSquareClick(ServerLevel level, ServerPlayer player, ChessMatchState match,
                                              ActivitiesSavedData.PersistedMatchMetadata meta, BlockPos pos, int sq) {
+        if (!Square.isValid(sq)) {
+            player.displayClientMessage(Component.translatable("game.mcaactivities.illegal_move"), true);
+            return;
+        }
         if (match.getStatus().isTerminal()) {
             player.displayClientMessage(Component.translatable("game.mcaactivities.already_finished"), true);
             return;
@@ -1293,6 +1432,35 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
         for (BoardReservationService.Reservation expired : reservations.expireStale(overworldTick)) {
             if (expired.matchId() != null) {
                 abandonMatchInternal(server, expired.matchId(), "recovery_grace_expired");
+            }
+        }
+
+        // Expire stale rematch contexts & clear terminal rematch HUDs on expiry or player walk-away (MA-015, MA-017)
+        if (overworldTick % 20L == 0L) {
+            rematchContexts.entrySet().removeIf(e -> overworldTick >= e.getValue().expiresTick());
+            if (!terminalRematchHuds.isEmpty()) {
+                S2CActivityHudSyncPacket clearPkt = new S2CActivityHudSyncPacket(false, "", "", "", "", 0, false, "");
+                var it = terminalRematchHuds.entrySet().iterator();
+                while (it.hasNext()) {
+                    var entry = it.next();
+                    TerminalHudTracker tracker = entry.getValue();
+                    ServerPlayer sp = server.getPlayerList().getPlayer(entry.getKey());
+                    if (sp == null) {
+                        it.remove();
+                        continue;
+                    }
+                    boolean expired = overworldTick >= tracker.expiresTick()
+                            || !rematchContexts.containsKey(tracker.matchId());
+                    boolean walkedAway = tracker.anchorPos() != null
+                            && (!sp.serverLevel().dimension().location().toString().equals(tracker.dimId())
+                            || sp.blockPosition().distSqr(tracker.anchorPos()) > 24.0 * 24.0);
+                    if (expired || walkedAway) {
+                        if (!activityManager.isEntityInActivity(sp.getUUID())) {
+                            ActivitiesNetwork.sendToPlayer(sp, clearPkt);
+                        }
+                        it.remove();
+                    }
+                }
             }
         }
 
@@ -1386,7 +1554,8 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                                             ChessMatchState match, ActivitiesSavedData.PersistedMatchMetadata meta,
                                             BlockPos pos, long now) {
         TabletopBoardBridge bridge = pos != null ? findBridgeForBoard(level, pos, CHESS_RL) : null;
-        boolean stillBusy = bridge != null && bridge.isBoardBusy(level, pos, CHESS_RL);
+        // Wait ONLY on doingAnimationTimer > 0 (ignore latched waitingForPromotion so promotions commit immediately, MA-012)
+        boolean stillBusy = bridge != null && bridge.isBoardAnimationTimerActive(level, pos, CHESS_RL);
         long nowMs = System.currentTimeMillis();
         if (stillBusy && nowMs < meta.pendingAnimDeadlineMs + 1500L) {
             return; // Animation still smoothly playing in TTC
@@ -2108,12 +2277,27 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                 data.setDirty();
             }
             case SELECT_SQUARE -> {
+                if (!Square.isValid(pkt.fromSquare())) {
+                    player.displayClientMessage(Component.translatable("game.mcaactivities.illegal_move"), true);
+                    return;
+                }
                 Optional<BlockPos> anchor = resolveAnchorPos(data, match.getMatchId());
                 if (anchor.isPresent() && matchLevel.isLoaded(anchor.get())) {
                     handleWorldChessSquareClick(matchLevel, player, match, meta, anchor.get(), pkt.fromSquare());
                 }
             }
             case MOVE -> {
+                if (!Square.isValid(pkt.fromSquare()) || !Square.isValid(pkt.toSquare())
+                        || !isValidPromotionChar(pkt.promotionChar())) {
+                    player.displayClientMessage(Component.translatable("game.mcaactivities.illegal_move"), true);
+                    sendChessToPlayer(player, match, meta, false);
+                    return;
+                }
+                if (pkt.expectedRevision() <= 0L) {
+                    player.displayClientMessage(Component.translatable("game.mcaactivities.stale_revision"), true);
+                    sendChessToPlayer(player, match, meta, false);
+                    return;
+                }
                 PieceType promo = pkt.promotionChar() == '\0' ? null : PieceType.fromPromoChar(pkt.promotionChar());
                 GameActionResult res = executeChessMove(matchLevel, player, match,
                         pkt.fromSquare(), pkt.toSquare(), promo, pkt.expectedRevision(), false);
@@ -2227,6 +2411,16 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                     }
                 }
                 case PLAY -> {
+                    if (pkt.cellOrColumn() < 0 || pkt.cellOrColumn() >= ConnectFourMatchState.COLS) {
+                        player.displayClientMessage(Component.translatable("game.mcaactivities.illegal_move"), true);
+                        sendC4ToPlayer(player, m, meta, false);
+                        return;
+                    }
+                    if (pkt.expectedRevision() <= 0L) {
+                        player.displayClientMessage(Component.translatable("game.mcaactivities.stale_revision"), true);
+                        sendC4ToPlayer(player, m, meta, false);
+                        return;
+                    }
                     GameActionResult res = executeConnectFourMove(matchLevel, player, m,
                             pkt.cellOrColumn(), pkt.expectedRevision(), false);
                     if (!res.accepted()) {
@@ -2272,6 +2466,16 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                     }
                 }
                 case PLAY -> {
+                    if (pkt.cellOrColumn() < 0 || pkt.cellOrColumn() >= 9) {
+                        player.displayClientMessage(Component.translatable("game.mcaactivities.illegal_move"), true);
+                        sendTtcToPlayer(player, m, meta, false);
+                        return;
+                    }
+                    if (pkt.expectedRevision() <= 0L) {
+                        player.displayClientMessage(Component.translatable("game.mcaactivities.stale_revision"), true);
+                        sendTtcToPlayer(player, m, meta, false);
+                        return;
+                    }
                     GameActionResult res = executeTicTacToeMove(matchLevel, player, m,
                             pkt.cellOrColumn(), pkt.expectedRevision(), false);
                     if (!res.accepted()) {
@@ -2311,6 +2515,11 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             return;
         }
 
+        if (pkt.action() != C2SDiceActionPacket.Action.RESIGN && pkt.expectedRevision() <= 0L) {
+            player.displayClientMessage(Component.translatable("game.mcaactivities.stale_revision"), true);
+            sendDiceToPlayer(player, dice);
+            return;
+        }
         GameActionResult res = switch (pkt.action()) {
             case ROLL -> dice.rollInitial(player.getUUID(), pkt.expectedRevision());
             case KEEP -> dice.keepRoll(player.getUUID(), pkt.expectedRevision());
@@ -2450,7 +2659,20 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             }
         }
 
-        // Revalidate opponent villager if not practice
+        // Validate requester availability & proximity BEFORE removing rematch context (MA-022)
+        if (!requester.isAlive() || requester.hurtTime > 0
+                || activityManager.isEntityInActivity(requester.getUUID())
+                || reservations.getByActor(requester.getUUID()).isPresent()) {
+            requester.displayClientMessage(Component.translatable("reason.mcaactivities.existing_commitment"), true);
+            return;
+        }
+        if (boardPos != null && (!requester.serverLevel().dimension().equals(level.dimension())
+                || requester.blockPosition().distSqr(boardPos) > 24.0 * 24.0)) {
+            requester.displayClientMessage(Component.translatable("msg.mcaactivities.board_too_far"), true);
+            return;
+        }
+
+        // Revalidate opponent villager proximity, sleep, panic, chore, detention & socialize BEFORE removing context (MA-022)
         UUID oppId = requester.getUUID().equals(ctx.seatOneId()) ? ctx.seatTwoId() : ctx.seatOneId();
         boolean oppIsNpc = requester.getUUID().equals(ctx.seatOneId()) ? ctx.seatTwoNpc() : ctx.seatOneNpc();
         LivingEntity npcEntity = null;
@@ -2462,11 +2684,25 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                 requester.displayClientMessage(Component.translatable("reason.mcaactivities.existing_commitment"), true);
                 return;
             }
+            if (le.isSleeping() || le.hurtTime > 0
+                    || McaCompat.isPanickingOrGrieving(le)
+                    || McaCompat.hasChoreOrFollowOrStay(le)
+                    || ActivityNpcController.isPreemptedByHigherPriorityLease(le)
+                    || (ecosystem != null && !ecosystem.isNpcEligibleForActivity(level, le, requester))) {
+                requester.displayClientMessage(Component.translatable("reason.mcaactivities.existing_commitment"), true);
+                return;
+            }
+            BlockPos refPos = boardPos != null ? boardPos : requester.blockPosition();
+            if (le.blockPosition().distSqr(refPos) > 24.0 * 24.0) {
+                requester.displayClientMessage(Component.translatable("msg.mcaactivities.villager_too_far"), true);
+                return;
+            }
             npcEntity = le;
         }
 
-        // Remove rematch context atomically BEFORE starting so double-clicks can never launch two rematches!
+        // Remove rematch context atomically AFTER all eligibility guards pass so double-clicks cannot double-launch!
         rematchContexts.remove(finishedMatchId);
+        terminalRematchHuds.remove(requester.getUUID());
 
         // Validate optional clock
         BlockPos clockPos = null;
@@ -2533,9 +2769,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
         }
 
         // Capture rematch context before releasing board reservation (final board stays visibly intact!)
-        captureRematchContext(data, matchId, gameId, meta);
+        captureRematchContext(data, matchId, gameId, meta, now);
 
-        // Record rich deduplicated journal match summary
+        // Record rich deduplicated journal match summary respecting config retention (MA-016)
+        data.matchHistory().setMaxEntries(safeConfigInt(() -> ActivitiesConfig.COMMON.matchHistoryRetention.get(), 32));
         String outcomeText = formatOutcomeText(endReason, winnerId, data, matchId);
         data.matchHistory().record(new MatchHistoryBuffer.Summary(
                 matchId, gameId, names, outcomeText, actualMoveCount, now, elapsedTicks, sidesText, endReason.name()));
@@ -2565,12 +2802,12 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                 activityManager.completeActivity(server, actId);
             }
         }
-        data.pruneTerminalMatches();
+        data.pruneTerminalMatches(activeRematchMatchIds());
         data.setDirty();
     }
 
     private void captureRematchContext(ActivitiesSavedData data, UUID matchId, String gameId,
-                                       ActivitiesSavedData.PersistedMatchMetadata meta) {
+                                       ActivitiesSavedData.PersistedMatchMetadata meta, long now) {
         ActivitiesSavedData.PersistedBoardAnchor anchor = data.matchAnchors().get(matchId);
         BoardReservationService.BoardKey boardKey = anchor != null
                 ? new BoardReservationService.BoardKey(anchor.dimensionId(), anchor.x(), anchor.y(), anchor.z()) : null;
@@ -2611,7 +2848,7 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
                 s1, n1, npc1, s2, n2, npc2,
                 meta != null ? meta.difficultyName : ChessDifficulty.CASUAL.name(),
                 meta != null && meta.practiceMatch,
-                clockKey, meta != null && meta.whiteOnLeftClock, 300_000L));
+                clockKey, meta != null && meta.whiteOnLeftClock, 300_000L, now + REMATCH_WINDOW_TICKS));
     }
 
     private void updateNpcProgressionAndReaction(ServerLevel level, ActivitiesSavedData data, String gameId,
@@ -2644,9 +2881,10 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             Entity npcEnt = level.getEntity(npcId);
             String pers = npcEnt instanceof LivingEntity le ? McaCompat.getPersonalityName(le) : "";
             String profStr = npcEnt instanceof LivingEntity le ? McaCompat.getProfessionId(le) : "";
+            Set<String> traits = npcEnt instanceof LivingEntity le ? McaCompat.getTraitIds(le) : Set.of();
             NpcGameProfile gp = data.getOrCreateNpcGameProfile(npcId);
             gp.recordMeaningfulCompletion(gameId, oppId, sign, moveCount, practice, customSetup,
-                    progEnabled, worldDay, pers, profStr, Set.of(), fallback);
+                    progEnabled, worldDay, pers, profStr, traits, fallback);
 
             // Rate-limited villager reaction line to human opponent (only when true!)
             if (level.getServer().getPlayerList().getPlayer(oppId) != null) {
@@ -2818,7 +3056,7 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
         if (endedSomething && actId != null) {
             activityManager.cancelActivity(server, actId, reason == null ? "match_canceled" : reason);
         }
-        data.pruneTerminalMatches();
+        data.pruneTerminalMatches(activeRematchMatchIds());
         data.setDirty();
     }
 
@@ -2930,18 +3168,25 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     public void broadcastReservations(ServerLevel level) {
         if (level == null) return;
         String dim = level.dimension().location().toString();
-        List<S2CBoardReservationSyncPacket.SpotDto> spots = reservations.snapshotForDimension(dim).stream()
-                .map(s -> new S2CBoardReservationSyncPacket.SpotDto(s.pos(), s.isClock(), s.gameId(), s.matchId(), s.kind()))
-                .toList();
-        ActivitiesNetwork.sendToDimension(level, new S2CBoardReservationSyncPacket(dim, spots));
+        var views = reservations.snapshotForDimension(dim);
+        for (ServerPlayer sp : level.players()) {
+            UUID pid = sp.getUUID();
+            List<S2CBoardReservationSyncPacket.SpotDto> spots = views.stream()
+                    .map(s -> new S2CBoardReservationSyncPacket.SpotDto(
+                            s.pos(), s.isClock(), s.gameId(), s.matchId(), s.kind(), s.actorIds().contains(pid)))
+                    .toList();
+            ActivitiesNetwork.sendToPlayer(sp, new S2CBoardReservationSyncPacket(dim, spots));
+        }
     }
 
     public void syncReservationsToPlayer(ServerPlayer player) {
         if (player == null) return;
         ServerLevel level = player.serverLevel();
         String dim = level.dimension().location().toString();
+        UUID pid = player.getUUID();
         List<S2CBoardReservationSyncPacket.SpotDto> spots = reservations.snapshotForDimension(dim).stream()
-                .map(s -> new S2CBoardReservationSyncPacket.SpotDto(s.pos(), s.isClock(), s.gameId(), s.matchId(), s.kind()))
+                .map(s -> new S2CBoardReservationSyncPacket.SpotDto(
+                        s.pos(), s.isClock(), s.gameId(), s.matchId(), s.kind(), s.actorIds().contains(pid)))
                 .toList();
         ActivitiesNetwork.sendToPlayer(player, new S2CBoardReservationSyncPacket(dim, spots));
     }
@@ -3071,6 +3316,9 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     }
 
     private void updateWorldTabletopHud(ServerLevel level, ChessMatchState match, ActivitiesSavedData.PersistedMatchMetadata meta) {
+        long now = level.getServer().overworld().getGameTime();
+        Optional<BlockPos> anchor = resolveAnchorPos(ActivitiesSavedData.get(level.getServer()), match.getMatchId());
+        String dimId = level.dimension().location().toString();
         for (UUID pid : List.of(match.getWhitePlayerId(), match.getBlackPlayerId())) {
             ServerPlayer sp = level.getServer().getPlayerList().getPlayer(pid);
             if (sp == null) continue;
@@ -3078,15 +3326,25 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
             String opp = white ? match.getBlackName() : match.getWhiteName();
             String prompt;
             if (match.getStatus().isTerminal()) {
-                prompt = match.getWinnerId() == null
-                        ? "Draw (" + match.getEndReason().name() + ") — [V] Rematch"
-                        : (match.getWinnerId().equals(pid) ? "You won! — [V] Rematch" : opp + " won — [V] Rematch");
+                String resultText = match.getWinnerId() == null
+                        ? Component.translatable("gui.mcaactivities.hud.draw").getString()
+                        : (match.getWinnerId().equals(pid)
+                        ? Component.translatable("gui.mcaactivities.hud.you_won").getString()
+                        : Component.translatable("gui.mcaactivities.hud.opponent_won", opp).getString());
+                prompt = resultText + " — " + Component.translatable("gui.mcaactivities.hud.rematch_hint").getString();
+                terminalRematchHuds.put(pid, new TerminalHudTracker(
+                        match.getMatchId(), now + TERMINAL_HUD_TTL_TICKS, dimId, anchor.orElse(null)));
             } else {
+                terminalRematchHuds.remove(pid);
                 boolean myTurn = match.activePlayerId().equals(pid);
-                String checkStr = match.getPosition().isInCheck(match.getPosition().sideToMove()) ? " [CHECK]" : "";
+                String turnText = myTurn
+                        ? Component.translatable("gui.mcaactivities.hud.your_turn").getString()
+                        : Component.translatable("gui.mcaactivities.hud.opponent_thinking", opp).getString();
+                String checkStr = match.getPosition().isInCheck(match.getPosition().sideToMove())
+                        ? Component.translatable("gui.mcaactivities.hud.check_suffix").getString() : "";
                 String clkStr = (meta != null && meta.clockPaired && !meta.clockMissing)
                         ? " | " + formatClockMs(white ? meta.whiteClockMs : meta.blackClockMs) : "";
-                prompt = (myTurn ? "Your turn" : opp + " thinking") + checkStr + clkStr + " | [G] Board";
+                prompt = turnText + checkStr + clkStr + " | " + Component.translatable("gui.mcaactivities.hud.board_hint").getString();
             }
             ActivitiesNetwork.sendToPlayer(sp, new S2CActivityHudSyncPacket(
                     true, TabletopGameId.CHESS, "activity.mcaactivities.chess",
@@ -3095,15 +3353,31 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     }
 
     private void updateWorldC4Hud(ServerLevel level, ConnectFourMatchState match, ActivitiesSavedData.PersistedMatchMetadata meta) {
+        long now = level.getServer().overworld().getGameTime();
+        Optional<BlockPos> anchor = resolveAnchorPos(ActivitiesSavedData.get(level.getServer()), match.getMatchId());
+        String dimId = level.dimension().location().toString();
         for (UUID pid : List.of(match.getPlayerOneId(), match.getPlayerTwoId())) {
             ServerPlayer sp = level.getServer().getPlayerList().getPlayer(pid);
             if (sp == null) continue;
             boolean p1 = pid.equals(match.getPlayerOneId());
             String opp = p1 ? match.getPlayerTwoName() : match.getPlayerOneName();
-            String prompt = match.getStatus().isTerminal()
-                    ? (match.getWinnerId() == null ? "Draw! — [V] Rematch"
-                    : (match.getWinnerId().equals(pid) ? "You won! — [V] Rematch" : opp + " won — [V] Rematch"))
-                    : ((match.activePlayerId().equals(pid) ? "Your drop (click column)" : opp + " thinking...") + " | [G] Board");
+            String prompt;
+            if (match.getStatus().isTerminal()) {
+                String resultText = match.getWinnerId() == null
+                        ? Component.translatable("gui.mcaactivities.hud.draw").getString()
+                        : (match.getWinnerId().equals(pid)
+                        ? Component.translatable("gui.mcaactivities.hud.you_won").getString()
+                        : Component.translatable("gui.mcaactivities.hud.opponent_won", opp).getString());
+                prompt = resultText + " — " + Component.translatable("gui.mcaactivities.hud.rematch_hint").getString();
+                terminalRematchHuds.put(pid, new TerminalHudTracker(
+                        match.getMatchId(), now + TERMINAL_HUD_TTL_TICKS, dimId, anchor.orElse(null)));
+            } else {
+                terminalRematchHuds.remove(pid);
+                String turnText = match.activePlayerId().equals(pid)
+                        ? Component.translatable("gui.mcaactivities.hud.your_drop").getString()
+                        : Component.translatable("gui.mcaactivities.hud.opponent_thinking", opp).getString();
+                prompt = turnText + " | " + Component.translatable("gui.mcaactivities.hud.board_hint").getString();
+            }
             ActivitiesNetwork.sendToPlayer(sp, new S2CActivityHudSyncPacket(
                     true, TabletopGameId.CONNECT_FOUR, "activity.mcaactivities.connect_four",
                     p1 ? "Gold" : "Iron", "vs " + opp, 2, false, prompt));
@@ -3111,15 +3385,31 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
     }
 
     private void updateWorldTttHud(ServerLevel level, TicTacToeMatchState match, ActivitiesSavedData.PersistedMatchMetadata meta) {
+        long now = level.getServer().overworld().getGameTime();
+        Optional<BlockPos> anchor = resolveAnchorPos(ActivitiesSavedData.get(level.getServer()), match.getMatchId());
+        String dimId = level.dimension().location().toString();
         for (UUID pid : List.of(match.getPlayerOneId(), match.getPlayerTwoId())) {
             ServerPlayer sp = level.getServer().getPlayerList().getPlayer(pid);
             if (sp == null) continue;
             boolean p1 = pid.equals(match.getPlayerOneId());
             String opp = p1 ? match.getPlayerTwoName() : match.getPlayerOneName();
-            String prompt = match.getStatus().isTerminal()
-                    ? (match.getWinnerId() == null ? "Draw! — [V] Rematch"
-                    : (match.getWinnerId().equals(pid) ? "You won! — [V] Rematch" : opp + " won — [V] Rematch"))
-                    : ((match.activePlayerId().equals(pid) ? "Your turn (click cell)" : opp + " thinking...") + " | [G] Board");
+            String prompt;
+            if (match.getStatus().isTerminal()) {
+                String resultText = match.getWinnerId() == null
+                        ? Component.translatable("gui.mcaactivities.hud.draw").getString()
+                        : (match.getWinnerId().equals(pid)
+                        ? Component.translatable("gui.mcaactivities.hud.you_won").getString()
+                        : Component.translatable("gui.mcaactivities.hud.opponent_won", opp).getString());
+                prompt = resultText + " — " + Component.translatable("gui.mcaactivities.hud.rematch_hint").getString();
+                terminalRematchHuds.put(pid, new TerminalHudTracker(
+                        match.getMatchId(), now + TERMINAL_HUD_TTL_TICKS, dimId, anchor.orElse(null)));
+            } else {
+                terminalRematchHuds.remove(pid);
+                String turnText = match.activePlayerId().equals(pid)
+                        ? Component.translatable("gui.mcaactivities.hud.your_cell").getString()
+                        : Component.translatable("gui.mcaactivities.hud.opponent_thinking", opp).getString();
+                prompt = turnText + " | " + Component.translatable("gui.mcaactivities.hud.board_hint").getString();
+            }
             ActivitiesNetwork.sendToPlayer(sp, new S2CActivityHudSyncPacket(
                     true, TabletopGameId.TIC_TAC_TOE, "activity.mcaactivities.tic_tac_toe",
                     p1 ? "X" : "O", "vs " + opp, 2, false, prompt));
@@ -3285,15 +3575,17 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
         Entity ent = level.getEntity(npcId);
         String pers = ent instanceof LivingEntity le ? McaCompat.getPersonalityName(le) : "";
         String prof = ent instanceof LivingEntity le ? McaCompat.getProfessionId(le) : "";
+        Set<String> traits = ent instanceof LivingEntity le ? McaCompat.getTraitIds(le) : Set.of();
         NpcGameProfile gp = data.getOrCreateNpcGameProfile(npcId);
-        return gp.resolveDifficulty(gameId, cap, override, allowOverride, fallback, pers, prof, Set.of());
+        return gp.resolveDifficulty(gameId, cap, override, allowOverride, fallback, pers, prof, traits);
     }
 
     private NpcGameProfile.PlayStyle deriveNpcStyle(ServerLevel level, UUID npcId, String gameId) {
         Entity ent = npcId == null ? null : level.getEntity(npcId);
         String pers = ent instanceof LivingEntity le ? McaCompat.getPersonalityName(le) : "";
         String prof = ent instanceof LivingEntity le ? McaCompat.getProfessionId(le) : "";
-        return NpcGameProfile.PlayStyle.derive(npcId, gameId, pers, prof, Set.of());
+        Set<String> traits = ent instanceof LivingEntity le ? McaCompat.getTraitIds(le) : Set.of();
+        return NpcGameProfile.PlayStyle.derive(npcId, gameId, pers, prof, traits);
     }
 
     private Optional<String> detectAnyPlayableBoardGame(ServerLevel level, BlockPos pos) {
@@ -3409,15 +3701,17 @@ public final class TabletopGameManager implements ActivityServices.GameStarter, 
         return resolveLevel(server, anchor.dimensionId());
     }
 
+    public static boolean isValidPromotionChar(char ch) {
+        return ch == '\0' || ch == 'q' || ch == 'r' || ch == 'b' || ch == 'n'
+                || ch == 'Q' || ch == 'R' || ch == 'B' || ch == 'N';
+    }
+
     private static ServerLevel resolveLevel(MinecraftServer server, String dimId) {
         if (server == null) return null;
         if (dimId == null || dimId.isBlank()) return server.overworld();
         ResourceLocation rl = ResourceLocation.tryParse(dimId);
         if (rl == null) return null;
-        for (ServerLevel lvl : server.getAllLevels()) {
-            if (lvl.dimension().location().equals(rl)) return lvl;
-        }
-        return null;
+        return server.getLevel(ResourceKey.create(Registries.DIMENSION, rl));
     }
 
     private static Optional<BlockPos> resolveAnchorPos(ActivitiesSavedData data, UUID matchId) {

@@ -28,7 +28,9 @@ public record C2SActivityControlPacket(
         QUICK_RESIGN,
         QUICK_DRAW_OFFER,
         QUICK_DRAW_CLAIM,
-        CONTINUE_UNTIMED_CLOCK
+        CONTINUE_UNTIMED_CLOCK,
+        SPECTATE_BOARD,
+        INSPECT_CLOCK
     }
 
     public C2SActivityControlPacket(Action action, UUID targetUuid) {

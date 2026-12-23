@@ -36,7 +36,7 @@ dev.otectus.mcaactivities.client.hud                 1 file
 dev.otectus.mcaactivities.client.render              2 files
 dev.otectus.mcaactivities.client.screen              7 files
 dev.otectus.mcaactivities.command                    1 file
-dev.otectus.mcaactivities.compat                     2 files
+dev.otectus.mcaactivities.compat                     3 files
 dev.otectus.mcaactivities.compat.conversations       1 file
 dev.otectus.mcaactivities.compat.crime               1 file
 dev.otectus.mcaactivities.compat.kingdoms            1 file
@@ -142,6 +142,8 @@ Also: `sounds.json` present.
 Run `check_mod.py` for a full consistency check (missing models, lang keys, textures).
 
 <!-- MODMAP:AUTO:END — everything below is hand-maintained and preserved -->
+
+
 
 
 

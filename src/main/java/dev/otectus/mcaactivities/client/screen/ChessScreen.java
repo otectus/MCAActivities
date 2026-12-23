@@ -35,6 +35,8 @@ public final class ChessScreen extends Screen {
             new ResourceLocation(McaActivitiesMod.MOD_ID, "textures/gui/chess_pieces.png");
     private static final int SQ_SIZE = 22;
     private static final int BOARD_PX = SQ_SIZE * 8;
+    private static final int PANEL_W = 342;
+    private static final int PANEL_H = 228;
 
     private S2COpenChessScreenPacket state;
     private ChessPosition position;
@@ -88,10 +90,8 @@ public final class ChessScreen extends Screen {
 
     private void rebuildButtons() {
         clearWidgets();
-        int panelW = 336;
-        int panelH = 228;
-        int x0 = (this.width - panelW) / 2;
-        int y0 = (this.height - panelH) / 2;
+        int x0 = (this.width - PANEL_W) / 2;
+        int y0 = (this.height - PANEL_H) / 2;
         int sideX = x0 + 206;
 
         boolean terminal = !GameStatus.ACTIVE.name().equals(state.status());
@@ -179,10 +179,8 @@ public final class ChessScreen extends Screen {
     }
 
     private int[] boardOrigin() {
-        int panelW = 336;
-        int panelH = 228;
-        int x0 = (this.width - panelW) / 2;
-        int y0 = (this.height - panelH) / 2;
+        int x0 = (this.width - PANEL_W) / 2;
+        int y0 = (this.height - PANEL_H) / 2;
         return new int[]{x0 + 18, y0 + 30};
     }
 
@@ -300,14 +298,12 @@ public final class ChessScreen extends Screen {
     @Override
     public void render(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
         ActivitiesTextures.drawBackdropDim(gg, this.width, this.height);
-        int panelW = 342;
-        int panelH = 228;
-        int x0 = (this.width - panelW) / 2;
-        int y0 = (this.height - panelH) / 2;
+        int x0 = (this.width - PANEL_W) / 2;
+        int y0 = (this.height - PANEL_H) / 2;
 
-        ActivitiesTextures.drawPanelFrame(gg, x0, y0, panelW, panelH);
-        ActivitiesTextures.drawTitleBanner(gg, this.font, x0 + panelW / 2, y0 - 11,
-                panelW - 28, this.title, ActivitiesTextures.Icon.CHESS);
+        ActivitiesTextures.drawPanelFrame(gg, x0, y0, PANEL_W, PANEL_H);
+        ActivitiesTextures.drawTitleBanner(gg, this.font, x0 + PANEL_W / 2, y0 - 11,
+                PANEL_W - 28, this.title, ActivitiesTextures.Icon.CHESS);
 
         int[] orig = boardOrigin();
         int bx = orig[0];
@@ -389,7 +385,8 @@ public final class ChessScreen extends Screen {
                 sideX, y0 + 34, 124, ActivitiesPalette.TEXT_PRIMARY, true);
 
         String turnName = position.sideToMove() == PieceColor.WHITE ? state.whiteName() : state.blackName();
-        String badge = state.practiceMatch() ? " [Practice]"
+        String badge = state.practiceMatch()
+                ? " " + Component.translatable("gui.mcaactivities.chess.practice_badge").getString()
                 : (!state.difficultyLabel().isBlank() ? " [" + state.difficultyLabel() + "]" : "");
         ActivitiesTextures.drawFitted(gg, this.font, Component.literal(
                         Component.translatable("gui.mcaactivities.chess.turn", turnName).getString() + badge),

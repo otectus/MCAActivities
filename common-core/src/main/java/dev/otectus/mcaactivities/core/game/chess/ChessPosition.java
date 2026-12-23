@@ -268,6 +268,9 @@ public final class ChessPosition {
     }
 
     public int pieceAt(int sq) {
+        if (sq < 0 || sq >= 64) {
+            return EMPTY;
+        }
         return board[sq];
     }
 

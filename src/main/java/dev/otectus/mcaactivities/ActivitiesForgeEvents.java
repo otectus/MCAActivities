@@ -1,5 +1,7 @@
 package dev.otectus.mcaactivities;
 
+import dev.otectus.mcaactivities.ai.ActivityNpcController;
+import dev.otectus.mcaactivities.ai.TemporaryPropHandle;
 import dev.otectus.mcaactivities.command.ActivitiesCommand;
 import dev.otectus.mcaactivities.compat.mca.McaCompat;
 import dev.otectus.mcaactivities.compat.tabletopcraft.TableTopCraftInteractionHandler;
@@ -15,9 +17,11 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.piston.PistonStructureResolver;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.ItemFishedEvent;
@@ -149,7 +153,8 @@ public final class ActivitiesForgeEvents {
         if (npc instanceof Mob mob && mob.getTarget() != null) {
             return false;
         }
-        if (runtime.compatHub().isRestrainedOrDetained(level, npc.getUUID())) {
+        if (runtime.compatHub().isRestrainedOrDetained(level, npc.getUUID())
+                || ActivityNpcController.isPreemptedByHigherPriorityLease(npc)) {
             return false;
         }
         return runtime.compatHub().maySocialize(npc, player);
@@ -196,13 +201,32 @@ public final class ActivitiesForgeEvents {
                 runtime.activityManager().withdrawParticipant(sl.getServer(), act.getInstanceId(), le.getUUID(), "attacked"));
     }
 
-    @SubscribeEvent
+    /** Restores any stashed genuine mainhand item at HIGHEST priority before death loot runs (XM-003, MA-007). */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void onLivingDeathRestoreProps(LivingDeathEvent event) {
+        if (!(event.getEntity().level() instanceof ServerLevel)) return;
+        LivingEntity le = event.getEntity();
+        TemporaryPropHandle.restoreFromPersistentData(le);
+    }
+
+    /** Irreversible death withdrawal runs at LOWEST priority only on uncanceled deaths (XM-012). */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onLivingDeath(LivingDeathEvent event) {
-        if (!(event.getEntity().level() instanceof ServerLevel sl)) return;
+        if (event.isCanceled() || !(event.getEntity().level() instanceof ServerLevel sl)) return;
         LivingEntity le = event.getEntity();
         runtime.npcController().releaseNpc(sl, le.getUUID());
         runtime.activityManager().getActivityForEntity(sl.getServer(), le.getUUID()).ifPresent(act ->
                 runtime.activityManager().withdrawParticipant(sl.getServer(), act.getInstanceId(), le.getUUID(), "participant_died"));
+    }
+
+    /** Recovers stashed props and clears stale active markers after chunk unload or server crash (MA-007, XM-007). */
+    @SubscribeEvent
+    public void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide() || !(event.getEntity() instanceof LivingEntity le)) return;
+        if (!runtime.activityManager().isEntityInActivity(le.getUUID())) {
+            TemporaryPropHandle.restoreFromPersistentData(le);
+            ActivityNpcController.setActiveMarker(le, false);
+        }
     }
 
     /** Runs at LOWEST priority so canceled block breaks (protection plugins/mods) NEVER disrupt an active match. */
@@ -240,12 +264,37 @@ public final class ActivitiesForgeEvents {
     @SubscribeEvent
     public void onPistonPre(PistonEvent.Pre event) {
         if (!(event.getLevel() instanceof ServerLevel sl)) return;
-        BlockPos target = event.getFaceOffsetPos();
-        BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(sl, target);
-        if (runtime.tabletopGames().reservations().isBoardReserved(key)
-                || runtime.tabletopGames().reservations().isClockReserved(key)) {
-            runtime.tabletopGames().onBoardBrokenOrRemoved(sl, target, null);
+        if (isReservedOrClock(sl, event.getFaceOffsetPos())) {
+            event.setCanceled(true);
+            return;
         }
+        // Inspect the entire multi-block piston push/destroy chain so indirect pushes cannot break reserved boards (MA-019)
+        PistonStructureResolver resolver = event.getStructureHelper();
+        if (resolver == null) {
+            resolver = new PistonStructureResolver(
+                    sl, event.getPos(), event.getDirection(),
+                    event.getPistonMoveType() == PistonEvent.PistonMoveType.EXTEND);
+        }
+        if (resolver.resolve()) {
+            for (BlockPos pos : resolver.getToPush()) {
+                if (isReservedOrClock(sl, pos)) {
+                    event.setCanceled(true);
+                    return;
+                }
+            }
+            for (BlockPos pos : resolver.getToDestroy()) {
+                if (isReservedOrClock(sl, pos)) {
+                    event.setCanceled(true);
+                    return;
+                }
+            }
+        }
+    }
+
+    private boolean isReservedOrClock(ServerLevel sl, BlockPos pos) {
+        BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(sl, pos);
+        return runtime.tabletopGames().reservations().isBoardReserved(key)
+                || runtime.tabletopGames().reservations().isClockReserved(key);
     }
 
     @SubscribeEvent
@@ -259,6 +308,7 @@ public final class ActivitiesForgeEvents {
     public void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer sp) {
             runtime.tabletopGames().syncReservationsToPlayer(sp);
+            runtime.tabletopGames().resyncActiveMatchesToPlayer(sp);
         }
     }
 
@@ -266,6 +316,8 @@ public final class ActivitiesForgeEvents {
     public void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer sp) {
             runtime.activityManager().leaveOrWithdrawPlayer(sp, "disconnected");
+            runtime.activityManager().getRateLimiter().remove(sp.getUUID());
+            runtime.tabletopGames().onPlayerLoggedOut(sp.getUUID());
         }
     }
 

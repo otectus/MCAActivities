@@ -395,4 +395,53 @@ class SavedDataRoundTripTest {
         assertTrue(loaded.chessMatches().get(practiceChessId).isPracticeMatch());
         assertTrue(loaded.matchMeta().get(practiceChessId).practiceMatch);
     }
+
+    @Test
+    void persistsNpcInviteCooldownsFishingWindowsAndPrunesExpiredTerminalMatches() {
+        ActivitiesSavedData src = new ActivitiesSavedData();
+        UUID npcId = UUID.randomUUID();
+        UUID p1 = UUID.randomUUID();
+        UUID npc2 = UUID.randomUUID();
+
+        src.npcInviteCooldowns().put(npcId, 12000L);
+        src.npcFishingWindow().put(npcId, new long[]{50L, 2L});
+        src.npcFishingWindow().put(npc2, new long[]{10L, 4L}); // stale hour bucket
+
+        // Terminal match NOT protected by rematch -> should be evicted by pruneExpired
+        UUID finishedEvictId = UUID.randomUUID();
+        TicTacToeMatchState finishedEvict = new TicTacToeMatchState(finishedEvictId, p1, "A", false, npcId, "B", true);
+        finishedEvict.abandon(dev.otectus.mcaactivities.core.game.GameEndReason.RESIGNATION);
+        src.ticTacToeMatches().put(finishedEvictId, finishedEvict);
+
+        // Terminal match still in rematch window -> should survive pruneExpired
+        UUID finishedKeepId = UUID.randomUUID();
+        TicTacToeMatchState finishedKeep = new TicTacToeMatchState(finishedKeepId, p1, "A", false, npc2, "C", true);
+        finishedKeep.abandon(dev.otectus.mcaactivities.core.game.GameEndReason.RESIGNATION);
+        src.ticTacToeMatches().put(finishedKeepId, finishedKeep);
+
+        // Active match -> always survives pruneExpired
+        UUID activeId = UUID.randomUUID();
+        TicTacToeMatchState active = new TicTacToeMatchState(activeId, p1, "A", false, npc2, "C", true);
+        src.ticTacToeMatches().put(activeId, active);
+
+        CompoundTag saved = src.save(new CompoundTag());
+        ActivitiesSavedData loaded = ActivitiesSavedData.load(saved);
+        assertEquals(12000L, loaded.npcInviteCooldowns().get(npcId));
+        assertNotNull(loaded.npcFishingWindow().get(npcId));
+        assertEquals(50L, loaded.npcFishingWindow().get(npcId)[0]);
+        assertEquals(2L, loaded.npcFishingWindow().get(npcId)[1]);
+        // Terminal TTT matches are skipped during save, so only active survives save/load
+        assertNull(loaded.ticTacToeMatches().get(finishedEvictId));
+        assertNotNull(loaded.ticTacToeMatches().get(activeId));
+
+        // Runtime pruneExpired cleans stale cooldowns, old fishing buckets, and unprotected terminal matches
+        // currentTick = 50L * 72000L + 100L -> hourBucket = 50L, so bucket 10L is stale while 50L is current
+        src.pruneExpired(10L, 50L * 72000L + 100L, java.util.Set.of(finishedKeepId));
+        assertFalse(src.npcInviteCooldowns().containsKey(npcId), "Expired NPC invite cooldown should be pruned");
+        assertTrue(src.npcFishingWindow().containsKey(npcId), "Current hour fishing window should remain");
+        assertFalse(src.npcFishingWindow().containsKey(npc2), "Stale hour fishing window should be pruned");
+        assertNull(src.ticTacToeMatches().get(finishedEvictId), "Unprotected terminal match should be evicted");
+        assertNotNull(src.ticTacToeMatches().get(finishedKeepId), "Active rematch terminal match must be retained");
+        assertNotNull(src.ticTacToeMatches().get(activeId), "Active match must be retained");
+    }
 }

@@ -89,8 +89,6 @@ public final class ActivitiesCommand {
                 .then(Commands.literal("reload").requires(s -> s.hasPermission(2))
                         .executes(ctx -> {
                             rt.locations().invalidateCache();
-                            ctx.getSource().getServer().getPlayerList().getPlayers().forEach(p ->
-                                    rt.activityManager().openJournalScreenForPlayer(p));
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "[MCA: Activities] Cleared location cache; run /reload to reload JSON datapacks."), true);
                             return 1;
@@ -201,9 +199,12 @@ public final class ActivitiesCommand {
             src.sendSuccess(() -> Component.literal(" - " + e.displayName() + " [" + e.modId() + "]: "
                     + e.status() + (e.detail().isBlank() ? "" : " (" + e.detail() + ")")), false);
         }
+        var appliedMixins = dev.otectus.mcaactivities.compat.tabletopcraft.TtcGuardRegistry.appliedMixins();
+        var failedMixins = dev.otectus.mcaactivities.compat.tabletopcraft.TtcGuardRegistry.failedMixins();
         src.sendSuccess(() -> Component.literal("Table Top Craft detail: " + rt.ttcBridge().diagnosticSummary()
-                + " | appliedMixins=" + dev.otectus.mcaactivities.compat.tabletopcraft.TtcGuardRegistry.appliedMixins()
-                + " | failedMixins=" + dev.otectus.mcaactivities.compat.tabletopcraft.TtcGuardRegistry.failedMixins()), false);
+                + " | mixins=" + appliedMixins.size() + "/9 active"
+                + " | applied=" + appliedMixins
+                + " | failed=" + failedMixins), false);
         return all.size();
     }
 

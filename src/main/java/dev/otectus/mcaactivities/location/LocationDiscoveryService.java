@@ -14,21 +14,26 @@ import dev.otectus.mcaactivities.persistence.ActivitiesSavedData;
 import dev.otectus.mcaactivities.registry.ModBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.material.Fluids;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,6 +48,17 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * seat/standing approach points for tabletop boards.
  */
 public final class LocationDiscoveryService {
+    private static final class BlockTagsHolder {
+        static final TagKey<Block> SEATING_TAG =
+                TagKey.create(Registries.BLOCK, new ResourceLocation("mcaactivities", "seating"));
+        static final TagKey<Block> GAME_TABLES_TAG =
+                TagKey.create(Registries.BLOCK, new ResourceLocation("mcaactivities", "game_tables"));
+    }
+
+    public static TagKey<Block> seatingTag() { return BlockTagsHolder.SEATING_TAG; }
+    public static TagKey<Block> gameTablesTag() { return BlockTagsHolder.GAME_TABLES_TAG; }
+    private static final int MAX_CACHE_ENTRIES = 256;
+
     private record CacheKey(String dim, int regionX, int regionZ, String typesKey) {}
     private record CachedResult(long expiresTick, List<LocationAnchorSnapshot> locations) {}
 
@@ -50,7 +66,12 @@ public final class LocationDiscoveryService {
 
     private final List<McaActivitiesApi.LocationProvider> externalProviders = new CopyOnWriteArrayList<>();
     private final List<TabletopBoardBridge> boardBridges = new CopyOnWriteArrayList<>();
-    private final Map<CacheKey, CachedResult> cache = new HashMap<>();
+    private final Map<CacheKey, CachedResult> cache = new LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<CacheKey, CachedResult> eldest) {
+            return size() > MAX_CACHE_ENTRIES;
+        }
+    };
     private final Set<BoardReservationService.BoardKey> occupiedAnchors = new HashSet<>();
     private final PerformanceMetricsCollector metrics;
     private volatile BoardReservationService reservations;
@@ -279,17 +300,46 @@ public final class LocationDiscoveryService {
             return false;
         }
         // DESIGNATED_VENUES: allow markers OR MCA village tavern/inn/library/town_center buildings
+        // bounded to the building footprint (+2 porch margin), explicitly excluding private houses (MA-019).
         Optional<McaCompat.McaVillageView> village = McaCompat.findNearestVillage(level, boardPos, 48);
         if (village.isPresent()) {
             for (McaCompat.McaBuildingView b : village.get().buildings()) {
                 String mapped = mapMcaBuildingType(b.type());
+                if ("home".equals(mapped) && isWithinBuildingBounds(b, boardPos, 0)) {
+                    return false; // Never autonomously claim a player's private house chessboard!
+                }
+            }
+            for (McaCompat.McaBuildingView b : village.get().buildings()) {
+                String mapped = mapMcaBuildingType(b.type());
                 if (("tavern".equals(mapped) || "library".equals(mapped) || "village_square".equals(mapped))
-                        && b.center().distSqr(boardPos) <= 16.0 * 16.0) {
+                        && isWithinBuildingBounds(b, boardPos, 2)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    public static boolean isWithinBuildingBounds(McaCompat.McaBuildingView b, BlockPos pos, int margin) {
+        if (b == null || pos == null) return false;
+        BlockPos p0 = b.pos0();
+        BlockPos p1 = b.pos1();
+        boolean hasBounds = p0 != null && p1 != null
+                && !(p0.equals(BlockPos.ZERO) && p1.equals(BlockPos.ZERO))
+                && !p0.equals(p1);
+        if (hasBounds) {
+            int minX = Math.min(p0.getX(), p1.getX()) - margin;
+            int maxX = Math.max(p0.getX(), p1.getX()) + margin;
+            int minY = Math.min(p0.getY(), p1.getY()) - margin;
+            int maxY = Math.max(p0.getY(), p1.getY()) + margin;
+            int minZ = Math.min(p0.getZ(), p1.getZ()) - margin;
+            int maxZ = Math.max(p0.getZ(), p1.getZ()) + margin;
+            return pos.getX() >= minX && pos.getX() <= maxX
+                    && pos.getY() >= minY && pos.getY() <= maxY
+                    && pos.getZ() >= minZ && pos.getZ() <= maxZ;
+        }
+        double fallbackR = 6.0 + margin;
+        return b.center() != null && b.center().distSqr(pos) <= fallbackR * fallbackR;
     }
 
     public List<LocationAnchorSnapshot> discoverLocations(ServerLevel level, BlockPos origin,
@@ -391,7 +441,7 @@ public final class LocationDiscoveryService {
             }
         }
 
-        if (cache.size() > 128) cache.clear();
+        cache.entrySet().removeIf(e -> e.getValue().expiresTick() <= now);
         cache.put(key, new CachedResult(now + ActivitiesConfig.COMMON.locationCacheTtlTicks.get(), List.copyOf(out)));
         return out;
     }
@@ -445,7 +495,8 @@ public final class LocationDiscoveryService {
                             out.add(new ScoredLocation(85, new LocationAnchorSnapshot(
                                     dim, pos.getX(), pos.getY(), pos.getZ(),
                                     "chessboard", "mcaactivities:chessboard", seats, "Chessboard", settlementId)));
-                        } else if (st.is(ModBlocks.GAME_TABLE.get()) && (desired.isEmpty() || desired.contains("game_table") || desired.contains("tavern"))) {
+                        } else if ((st.is(ModBlocks.GAME_TABLE.get()) || st.is(gameTablesTag()))
+                                && (desired.isEmpty() || desired.contains("game_table") || desired.contains("tavern"))) {
                             out.add(new ScoredLocation(82, new LocationAnchorSnapshot(
                                     dim, pos.getX(), pos.getY(), pos.getZ(),
                                     "game_table", "mcaactivities:game_table", findNearbySeats(level, pos, 3), "Game Table", settlementId)));
@@ -560,9 +611,17 @@ public final class LocationDiscoveryService {
     }
 
     public static boolean isSeatableBlock(BlockState state) {
-        return state.getBlock() instanceof StairBlock
-                || state.getBlock() instanceof SlabBlock
-                || state.is(ModBlocks.PICNIC_BLANKET.get());
+        if (state == null) return false;
+        if (state.getBlock() instanceof StairBlock) {
+            return state.hasProperty(StairBlock.HALF) && state.getValue(StairBlock.HALF) == Half.BOTTOM;
+        }
+        if (state.getBlock() instanceof SlabBlock) {
+            return state.hasProperty(SlabBlock.TYPE) && state.getValue(SlabBlock.TYPE) == SlabType.BOTTOM;
+        }
+        if (state.is(ModBlocks.PICNIC_BLANKET.get())) {
+            return true;
+        }
+        return state.is(seatingTag());
     }
 
     private static float seatYaw(BlockState state) {

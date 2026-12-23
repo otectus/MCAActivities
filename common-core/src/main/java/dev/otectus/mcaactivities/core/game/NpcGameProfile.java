@@ -1,6 +1,7 @@
 package dev.otectus.mcaactivities.core.game;
 
 import dev.otectus.mcaactivities.core.game.chess.ai.ChessDifficulty;
+import dev.otectus.mcaactivities.core.lifecycle.PersonalityNormalizer;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -37,21 +38,25 @@ public final class NpcGameProfile {
             double rem = 0.35 + rng.nextDouble() * 0.40;
             double drw = 0.30 + rng.nextDouble() * 0.35;
 
-            String p = personality == null ? "" : personality.trim().toLowerCase(Locale.ROOT);
+            String p = PersonalityNormalizer.normalize(personality);
             switch (p) {
-                case "confident", "greedy", "crabby", "grumpy", "playful", "witty" -> {
+                case "confident", "greedy", "crabby", "playful" -> {
                     agg += 0.20;
                     rem += 0.22;
                     drw -= 0.14;
                 }
-                case "peaceful", "introverted", "shy", "relaxed", "lazy", "sensitive" -> {
+                case "peaceful", "introverted", "relaxed", "sensitive", "gloomy" -> {
                     pat += 0.22;
                     agg -= 0.14;
                     drw += 0.16;
                 }
-                case "extroverted", "friendly", "upbeat", "peppy" -> {
+                case "extroverted", "friendly", "upbeat", "peppy", "flirty" -> {
                     rem += 0.15;
                     drw += 0.08;
+                }
+                case "odd" -> {
+                    agg += 0.10;
+                    pat -= 0.06;
                 }
                 default -> {}
             }
@@ -292,10 +297,10 @@ public final class NpcGameProfile {
             if (prof.contains("mason") || prof.contains("toolsmith") || prof.contains("weaponsmith")) score += 0.16;
         }
 
-        String p = personality == null ? "" : personality.trim().toLowerCase(Locale.ROOT);
-        if (p.contains("confident") || p.contains("witty") || p.contains("introverted")) {
+        String p = PersonalityNormalizer.normalize(personality);
+        if ("confident".equals(p) || "upbeat".equals(p) || "introverted".equals(p)) {
             score += 0.08;
-        } else if (p.contains("lazy") || p.contains("odd")) {
+        } else if ("relaxed".equals(p) || "odd".equals(p)) {
             score -= 0.06;
         }
 

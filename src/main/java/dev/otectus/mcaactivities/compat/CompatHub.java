@@ -141,7 +141,7 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
      * explicitly denies socialization (e.g., hostile or unredeemed creature proxies).
      */
     public boolean maySocialize(Entity npc, Player player) {
-        if (npc == null || player == null) return false;
+        if (npc == null) return false;
         Method method = resolveMobCompatMaySocialize();
         if (method == null) return true;
         try {

@@ -79,7 +79,16 @@ public final class ClientForgeEvents {
 
         S2CBoardReservationSyncPacket.SpotDto spot = spotOpt.get();
         if (spot.isClock()) {
-            return; // Paired clock managed automatically by server
+            // Route paired clock click to server feedback handler (MA-011)
+            ActivitiesNetwork.sendToServer(C2SActivityControlPacket.forBoardPos(
+                    C2SActivityControlPacket.Action.INSPECT_CLOCK, pos));
+            return;
+        }
+        if (!spot.isParticipant()) {
+            // Route non-participant click to server spectator registration & passive sync (MA-011)
+            ActivitiesNetwork.sendToServer(C2SActivityControlPacket.forBoardPos(
+                    C2SActivityControlPacket.Action.SPECTATE_BOARD, pos));
+            return;
         }
 
         Direction facing = TableTopCraftBoardBridge.extractHorizontalFacing(mc.level.getBlockState(pos));

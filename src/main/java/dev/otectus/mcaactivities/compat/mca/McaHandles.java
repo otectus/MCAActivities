@@ -42,7 +42,6 @@ public final class McaHandles {
     public static final MethodHandle BRAIN_GET_MOOD_VALUE = RESOLUTION.handle(McaBinding.BRAIN_GET_MOOD_VALUE);
     public static final MethodHandle BRAIN_MODIFY_MOOD_VALUE = RESOLUTION.handle(McaBinding.BRAIN_MODIFY_MOOD_VALUE);
     public static final MethodHandle BRAIN_IS_PANICKING = RESOLUTION.handle(McaBinding.BRAIN_IS_PANICKING);
-    public static final MethodHandle BRAIN_SHOULD_GRIEVE = RESOLUTION.handle(McaBinding.BRAIN_SHOULD_GRIEVE);
     public static final MethodHandle BRAIN_GET_CURRENT_JOB = RESOLUTION.handle(McaBinding.BRAIN_GET_CURRENT_JOB);
     public static final MethodHandle BRAIN_GET_MOVE_STATE = RESOLUTION.handle(McaBinding.BRAIN_GET_MOVE_STATE);
 
