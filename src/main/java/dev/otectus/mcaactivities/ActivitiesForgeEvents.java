@@ -5,12 +5,15 @@ import dev.otectus.mcaactivities.compat.mca.McaCompat;
 import dev.otectus.mcaactivities.compat.tabletopcraft.TableTopCraftInteractionHandler;
 import dev.otectus.mcaactivities.persistence.ActivitiesSavedData;
 import dev.otectus.mcaactivities.registry.ModBlocks;
+import dev.otectus.mcaactivities.registry.ModItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
@@ -23,6 +26,7 @@ import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 /**
@@ -67,12 +71,32 @@ public final class ActivitiesForgeEvents {
         ActivitiesCommand.register(event.getDispatcher(), runtime);
     }
 
-    @SubscribeEvent
+    enum ShiftInteractAction {
+        OPEN_SELECTION,
+        OFFER_MEAL,
+        PASS
+    }
+
+    static ShiftInteractAction classifyShiftInteract(boolean handEmpty, boolean holdingJournal,
+                                                     boolean holdingEdible, boolean npcInMealActivity) {
+        if (holdingEdible) {
+            return npcInMealActivity ? ShiftInteractAction.OFFER_MEAL : ShiftInteractAction.PASS;
+        }
+        if (handEmpty || holdingJournal) {
+            return ShiftInteractAction.OPEN_SELECTION;
+        }
+        return ShiftInteractAction.PASS;
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOW)
     public void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        if (event.isCanceled()) {
+            return;
+        }
         if (event.getLevel().isClientSide || event.getHand() != InteractionHand.MAIN_HAND) {
             return;
         }
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || !(event.getLevel() instanceof ServerLevel serverLevel)) {
             return;
         }
         if (!(event.getTarget() instanceof LivingEntity npc) || !McaCompat.isMcaVillager(npc)) {
@@ -84,17 +108,46 @@ public final class ActivitiesForgeEvents {
             return;
         }
 
-        if (!player.getMainHandItem().isEmpty() && player.getMainHandItem().isEdible()) {
+        if (!isNpcEligibleForShiftInteract(serverLevel, player, npc)) {
+            return;
+        }
+
+        ItemStack held = player.getMainHandItem();
+        boolean handEmpty = held.isEmpty();
+        boolean holdingJournal = !handEmpty && held.is(ModItems.ACTIVITY_JOURNAL.get());
+        boolean holdingEdible = !handEmpty && held.isEdible();
+        boolean npcInMealActivity = holdingEdible
+                && runtime.activityManager().isEntityInMealActivity(player.server, npc.getUUID());
+
+        ShiftInteractAction action = classifyShiftInteract(handEmpty, holdingJournal, holdingEdible, npcInMealActivity);
+        if (action == ShiftInteractAction.OFFER_MEAL) {
             if (runtime.activityManager().offerMealFood(player)) {
                 event.setCanceled(true);
                 event.setCancellationResult(InteractionResult.SUCCESS);
-                return;
             }
+            return;
         }
+        if (action == ShiftInteractAction.OPEN_SELECTION) {
+            runtime.activityManager().openSelectionScreenForNpc(player, npc);
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+        }
+    }
 
-        runtime.activityManager().openSelectionScreenForNpc(player, npc);
-        event.setCanceled(true);
-        event.setCancellationResult(InteractionResult.SUCCESS);
+    private boolean isNpcEligibleForShiftInteract(ServerLevel level, ServerPlayer player, LivingEntity npc) {
+        if (!npc.isAlive() || npc.isRemoved() || npc.isSleeping()) {
+            return false;
+        }
+        if (McaCompat.isHostileMobCompatProxy(npc) || McaCompat.isPanickingOrGrieving(npc)) {
+            return false;
+        }
+        if (npc instanceof Mob mob && mob.getTarget() != null) {
+            return false;
+        }
+        if (runtime.compatHub().isRestrainedOrDetained(level, npc.getUUID())) {
+            return false;
+        }
+        return runtime.compatHub().maySocialize(npc, player);
     }
 
     @SubscribeEvent

@@ -32,6 +32,12 @@ public final class McaActivitiesApi {
         return backend != null;
     }
 
+    /** Whether {@code entityId} is currently committed to an active MCA: Activities session. */
+    public static boolean isEntityInActivity(UUID entityId) {
+        Backend b = backend;
+        return b != null && entityId != null && b.isEntityInActivity(entityId);
+    }
+
     public static Backend get() {
         Backend b = backend;
         if (b == null) {
@@ -86,6 +92,10 @@ public final class McaActivitiesApi {
         void registerSkillContract(FutureContracts.SkillRecreationContract contract);
 
         int activeActivityCount(MinecraftServer server);
+
+        default boolean isEntityInActivity(UUID entityId) {
+            return false;
+        }
     }
 
     public record ActivityLocationMatch(

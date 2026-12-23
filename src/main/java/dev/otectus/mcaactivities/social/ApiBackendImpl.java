@@ -168,6 +168,11 @@ public final class ApiBackendImpl implements McaActivitiesApi.Backend {
         return server == null ? 0 : activities.activeInstances(server).size();
     }
 
+    @Override
+    public boolean isEntityInActivity(java.util.UUID entityId) {
+        return activities.isEntityInActivity(entityId);
+    }
+
     public List<McaActivitiesApi.EligibilityPredicate> eligibilityPredicates() { return eligibilityPredicates; }
     public List<McaActivitiesApi.SocialConsequenceHandler> consequenceHandlers() { return consequenceHandlers; }
     public List<McaActivitiesApi.MemorySink> memorySinks() { return memorySinks; }

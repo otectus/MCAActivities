@@ -110,6 +110,20 @@ public final class ActivityManager {
         return entityId != null && entityToActivity.containsKey(entityId);
     }
 
+    public boolean isEntityInMealActivity(MinecraftServer server, UUID entityId) {
+        return getActivityForEntity(server, entityId)
+                .map(inst -> isMealActivityId(inst.getDefinitionId()))
+                .orElse(false);
+    }
+
+    private static boolean isMealActivityId(String definitionId) {
+        return "mcaactivities:share_meal".equals(definitionId)
+                || "mcaactivities:picnic".equals(definitionId)
+                || "mcaactivities:tavern_gathering".equals(definitionId)
+                || "mcaactivities:family_gathering".equals(definitionId)
+                || "mcaactivities:campfire_gathering".equals(definitionId);
+    }
+
     public Optional<ActivityInstanceState> getActivityForEntity(MinecraftServer server, UUID entityId) {
         UUID instId = entityToActivity.get(entityId);
         if (instId == null || server == null) return Optional.empty();
@@ -741,11 +755,7 @@ public final class ActivityManager {
         Optional<ActivityInstanceState> opt = getActivityForEntity(player.server, player.getUUID());
         if (opt.isEmpty()) return false;
         ActivityInstanceState inst = opt.get();
-        if (!inst.getDefinitionId().equals("mcaactivities:share_meal")
-                && !inst.getDefinitionId().equals("mcaactivities:picnic")
-                && !inst.getDefinitionId().equals("mcaactivities:tavern_gathering")
-                && !inst.getDefinitionId().equals("mcaactivities:family_gathering")
-                && !inst.getDefinitionId().equals("mcaactivities:campfire_gathering")) {
+        if (!isMealActivityId(inst.getDefinitionId())) {
             return false;
         }
 
