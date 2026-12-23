@@ -28,6 +28,7 @@ public record S2COpenJournalPacket(
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
     }
+
     public record InvitationDto(
             UUID invitationId,
             String activityId,
@@ -41,7 +42,21 @@ public record S2COpenJournalPacket(
     ) {}
 
     public record ExperienceDto(String activityId, String summaryKey, int occurrences, long worldDay) {}
-    public record MatchSummaryDto(String gameId, String participants, String outcomeText, int count) {}
+
+    public record MatchSummaryDto(
+            String gameId,
+            String participants,
+            String outcomeText,
+            int count,
+            String sidesText,
+            int elapsedSeconds,
+            String endReason
+    ) {
+        public MatchSummaryDto(String gameId, String participants, String outcomeText, int count) {
+            this(gameId, participants, outcomeText, count, "", 0, "");
+        }
+    }
+
     public record InterestDto(String npcName, String axis, String qualitativeKey) {}
 
     public static void encode(S2COpenJournalPacket p, FriendlyByteBuf buf) {
@@ -76,6 +91,9 @@ public record S2COpenJournalPacket(
             buf.writeUtf(m.participants(), 128);
             buf.writeUtf(m.outcomeText(), 96);
             buf.writeVarInt(m.count());
+            buf.writeUtf(m.sidesText() == null ? "" : m.sidesText(), 96);
+            buf.writeVarInt(m.elapsedSeconds());
+            buf.writeUtf(m.endReason() == null ? "" : m.endReason(), 40);
         }
         int kc = Math.min(48, p.knownInterests.size());
         buf.writeVarInt(kc);
@@ -102,7 +120,8 @@ public record S2COpenJournalPacket(
         int mc = Math.min(32, Math.max(0, buf.readVarInt()));
         List<MatchSummaryDto> hist = new ArrayList<>(mc);
         for (int i = 0; i < mc; i++) {
-            hist.add(new MatchSummaryDto(buf.readUtf(64), buf.readUtf(128), buf.readUtf(96), buf.readVarInt()));
+            hist.add(new MatchSummaryDto(buf.readUtf(64), buf.readUtf(128), buf.readUtf(96), buf.readVarInt(),
+                    buf.readUtf(96), buf.readVarInt(), buf.readUtf(40)));
         }
         int kc = Math.min(48, Math.max(0, buf.readVarInt()));
         List<InterestDto> ints = new ArrayList<>(kc);

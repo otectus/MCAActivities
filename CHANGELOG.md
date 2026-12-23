@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.2.1] - 2026-12-23
+
+Feature parity, gameplay reliability, and ecosystem compatibility release for **Minecraft 1.21.1 (NeoForge `21.1.268`, Java 21)**.
+
+### Added
+- **Board Challenge Flow, World-First Tabletop Controls & Reservation Protection**:
+  - Added `BoardChallengeScreen` (press **`V`** or right-click with an **Activity Journal** on an idle chessboard or game table) with nearby villager distance, skill tier, side choice, server-capped difficulty overrides, and separate Practice mode, plus `BoardReservationService` keyed by `(dimension, BlockPos)` and optional board-view keybind **`G`** (`key.mcaactivities.open_board_view`) so pressing `Esc` dismisses the screen without resigning or reopening on the next turn.
+  - Added explosion, block-break (`EventPriority.LOWEST`), multi-block piston push protection, and chunk-unload recovery grace periods for reserved tabletop boards. (Table Top Craft has no upstream NeoForge 1.21.1 release, so its optional bridge reports `UNAVAILABLE_API` while native `ChessboardBlock` and `GameTableBlock` gameplay remains fully supported.)
+- **Upgraded Tabletop AI Engines, Progression & Persistence**:
+  - Brought NeoForge 1.21.1 to full shared `common-core/` parity: per-villager, per-game skill, progression, play style, and rivalry profiles (`NpcGameProfile`), tapered `ChessEvaluator` + check-safe quiescence `ChessSearchEngine` + `ChessDrawPolicy`, bitboard `ConnectFourAi` with exact late-endgame solver, optimal `TicTacToeAi`, and priority-scheduled off-thread `AsyncGameWorker` with expanded `ActivitiesConfig` budgets and venue policies.
+  - Upgraded `ActivitiesSavedData` to Schema v2 (with v1 migration) persisting repetition/drop histories, game profiles, rematch state, and match history; added `/activities recover` and expanded `/activities` diagnostics, plus `McaActivitiesApi.isEntityInActivity(UUID)` and network protocol `2`.
+- **Full MCA: Quests 2.0.x Integration on NeoForge 1.21.1**:
+  - Upgraded `QuestsBridge` from the 1.9.3 fallback to register `SocialActivityProvider` and publish notable community gatherings and activity conversation topics via `NarrativeApi`.
+
+### Improved
+- **MCA Reborn 7.8.x Personality, Interaction & Compatibility Support**:
+  - Normalized namespaced MCA 7.7+/7.8+ personality IDs (such as `mca:friendly` and `mca:introverted`) and legacy aliases across villager preference seeding, tabletop AI playstyles, activity dialogue selection, and localized UI labels in the Activity Selection and Activity Journal screens.
+  - Refined Shift + Right-Click villager interaction handling onto both `EntityInteractSpecific` and `EntityInteract` at `EventPriority.LOW` with a 1-tick deduplication window, only intercepting empty hand, Activity Journal, or edible food during an active meal.
+  - Replaced MCA's side-effecting/removed `shouldGrieve` reflection lookup with non-mutating Brain activity inspection (`Activity.PANIC` and `mca:grieve`), and verified runtime binding coverage through MCA Reborn `7.8.5+1.21.1`.
+- **Cross-Mod Companion Alignment & Cooperative Actor Leases**:
+  - Rebuilt against updated companion APIs: **MCA: Reputation `0.7.3`**, **MCA: Kingdoms `0.6.2`**, **MCA: Quests `2.0.6`**, and **MCA: Crime `1.0.6`** (retaining **Townstead `0.8.0`** API), and aligned optional companion version ranges in `neoforge.mods.toml`.
+  - Active villagers now publish the `mcaactivities:active` lease marker and step aside immediately when preempted by higher-priority companion leases (`mcacrime:detained`, `mcakingdoms:duty`, `mcaquests:escort`), with emergency, crime, and preemption interruptions exempt from negative relationship penalties.
+  - Resolved canonical character UUIDs for **MCA: Mob Compatibility** actors across preferences, memories, social consequences, and pair cooldowns, and respected `maySocialize` during villager interaction and autonomous gathering selection.
+- **Datapacks & Performance**:
+  - Wired `data/<namespace>/mcaactivities/preferences/*.json` profession defaults into villager preference seeding, and ensured datapack stories and dialogue replace built-in fallbacks instead of duplicating them on reload.
+  - Staggered per-NPC threat/detention scans, switched location discovery caching to bounded LRU eviction, and cached parsed chess positions on `ChessboardBlockEntity` to avoid per-frame FEN parsing.
+
+### Fixed
+- **Temporary Visual Props & Death Recovery**:
+  - Stamped temporary activity props with `mca_suite:temporary_prop` / `mca:temporary` and persisted displaced held items in entity data, restoring original items at `EventPriority.HIGHEST` before death loot runs and on entity reload after chunk unloads or crashes. Irreversible death withdrawal now runs at `EventPriority.LOWEST` only on uncanceled deaths.
+- **Tabletop Games & Board Safety**:
+  - Fixed spectator clicks on reserved boards being swallowed silently on the client, and added active match state resync when a player logs back in.
+  - Added automatic cleanup for finished-match rematch HUD prompts (after 30 seconds or walking more than 24 blocks away), dynamic keybind tokens (`{BOARD_KEY}`, `{QUICK_KEY}`) and full localization on HUD/Chess badges, and aligned `ChessScreen` panel layout.
+  - Revalidated requester and villager availability, leases, and proximity before consuming rematch state; enforced `enableDiceGame`, `maxGroupSize`, NPC eligibility, and table reservation on Tavern Dice; rejected out-of-bounds chess squares, invalid promotion characters, and stale `<= 0` revisions server-side.
+- **Activities, Invitations, Seating & Dimensions**:
+  - Enabled autonomous recreation scheduling, NPC-initiated invitations, and scheduled invitation reminders across all loaded dimensions rather than only the Overworld, and used exact dimension lookup when recovering saved activities.
+  - Scoped seating occupancy by `(dimension, BlockPos)`, auto-evicted stale seats on entity removal, used collision-safe dismount positions, honored external `SeatingProvider` offsets and `mcaactivities:seating` / `mcaactivities:game_tables` block tags, and stopped treating top slabs or upside-down stairs as seats.
+  - Fixed accepting a future-scheduled invitation launching immediately instead of waiting until the scheduled tick, added Activity Journal controls for postponed (`Accept`/`Decline`) and accepted (`Cancel`) invitations, enforced sender/invitee authorization on invitation actions, and enforced `maxGroupSize` and `pairActivityCooldownTicks` consistently.
+  - Added cleanup hooks when breaking `ActivityMarkerBlock` or `PicnicBlanketBlock`, enforced actual MCA building bounds (explicitly excluding private houses) for autonomous `DESIGNATED_VENUES` tabletop play, mapped Townstead dining/kitchen/bakery halls to `dining_area`, and stopped `/activities reload` from forcing the Activity Journal open for all players.
+  - Applied `matchHistoryRetention`, persisted NPC invite cooldowns and fishing windows across restarts, and pruned expired terminal matches while keeping active rematch contexts intact.
+
 ## [0.1.1] - 2026-12-15
 
 ### Fixed

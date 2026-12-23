@@ -109,14 +109,15 @@ neoForge {
 }
 
 repositories {
-    exclusiveContent {
-        forRepository {
-            maven {
-                name = 'Modrinth'
-                url = 'https://api.modrinth.com/maven'
-            }
-        }
-        filter { includeGroup 'maven.modrinth' }
+    maven {
+        name = 'Conczin'
+        url = 'https://maven.conczin.net/Artifacts'
+        content { includeGroup 'net.conczin.mca' }
+    }
+    maven {
+        name = 'Modrinth'
+        url = 'https://api.modrinth.com/maven'
+        content { includeGroup 'maven.modrinth' }
     }
 }
 
@@ -126,7 +127,9 @@ dependencies {
     }
 
     mcaProbeVersions.eachWithIndex { ver, i ->
-        add("mcaProbe${i}", "maven.modrinth:minecraft-comes-alive-reborn:${ver}")
+        add("mcaProbe${i}", ver.contains('.')
+                ? "net.conczin.mca:mca-neoforge:${ver}"
+                : "maven.modrinth:minecraft-comes-alive-reborn:${ver}")
     }
 
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
@@ -169,18 +172,29 @@ tasks.named('compileJava').configure {
 tasks.named('processResources', ProcessResources).configure {
     filteringCharset = 'UTF-8'
     def replaceProperties = [
-            minecraft_version      : minecraft_version,
-            minecraft_version_range: minecraft_version_range,
-            neo_version            : neo_version,
-            neo_version_range      : neo_version_range,
-            loader_version_range   : loader_version_range,
-            mca_version_range      : mca_version_range,
-            mod_id                 : mod_id,
-            mod_name               : mod_name,
-            mod_license            : mod_license,
-            mod_version            : mod_version,
-            mod_authors            : mod_authors,
-            mod_description        : mod_description,
+            minecraft_version                 : minecraft_version,
+            minecraft_version_range           : minecraft_version_range,
+            neo_version                       : neo_version,
+            neo_version_range                 : neo_version_range,
+            loader_version_range              : loader_version_range,
+            mca_version_range                 : mca_version_range,
+            mcaconversations_version_range    : mcaconversations_version_range,
+            mcaquests_version_range           : mcaquests_version_range,
+            mcareputation_version_range       : mcareputation_version_range,
+            mcacrime_version_range            : mcacrime_version_range,
+            mcakingdoms_version_range         : mcakingdoms_version_range,
+            townstead_version_range           : townstead_version_range,
+            effectiveinstruments_version_range: effectiveinstruments_version_range,
+            runicskills_version_range         : runicskills_version_range,
+            runic_races_version_range         : runic_races_version_range,
+            runic_gods_version_range          : runic_gods_version_range,
+            immersive_smithing_version_range  : immersive_smithing_version_range,
+            mod_id                            : mod_id,
+            mod_name                          : mod_name,
+            mod_license                       : mod_license,
+            mod_version                       : mod_version,
+            mod_authors                       : mod_authors,
+            mod_description                   : mod_description,
     ]
     inputs.properties replaceProperties
     filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
@@ -195,11 +209,27 @@ tasks.named('test', Test).configure {
         showStandardStreams = project.hasProperty('showTestOutput')
     }
     doFirst {
-        def mcaJars = mcaProbeVersions.indices
-                .collect { i -> configurations.getByName("mcaProbe${i}").files }
-                .flatten()
-                .findAll { it.name.contains('minecraft-comes-alive') }
-                .join(File.pathSeparator)
+        def cachedProbeRoots = [
+                new File(gradle.gradleUserHomeDir, 'caches/modules-2/files-2.1/maven.modrinth/minecraft-comes-alive-reborn'),
+                new File(gradle.gradleUserHomeDir, 'caches/modules-2/files-2.1/net.conczin.mca/mca-neoforge')
+        ]
+        def mcaJars = mcaProbeVersions.indexed().collect { i, ver ->
+            try {
+                return configurations.getByName("mcaProbe${i}").files.findAll {
+                    it.name.contains('minecraft-comes-alive') || it.name.contains('mca-neoforge')
+                }
+            } catch (Exception ex) {
+                if (!gradle.startParameter.offline) throw ex
+                for (File root : cachedProbeRoots) {
+                    File verDir = new File(root, ver)
+                    if (verDir.isDirectory()) {
+                        def found = fileTree(verDir).matching { include '**/*.jar' }.files
+                        if (!found.isEmpty()) return found
+                    }
+                }
+                throw ex
+            }
+        }.flatten().unique().join(File.pathSeparator)
         systemProperty 'mcaactivities.probe.mcaJars', mcaJars
         systemProperty 'mcaactivities.mainClasses', sourceSets.main.output.classesDirs.asPath
     }

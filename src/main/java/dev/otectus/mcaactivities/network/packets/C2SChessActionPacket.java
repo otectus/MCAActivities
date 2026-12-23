@@ -29,7 +29,16 @@ public record C2SChessActionPacket(
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
     }
-    public enum Action { MOVE, OFFER_OR_ACCEPT_DRAW, CLAIM_DRAW, RESIGN, REMATCH }
+
+    public enum Action {
+        MOVE,
+        SELECT_SQUARE,
+        OFFER_OR_ACCEPT_DRAW,
+        CLAIM_DRAW,
+        RESIGN,
+        REMATCH,
+        CONTINUE_UNTIMED
+    }
 
     public static void encode(C2SChessActionPacket p, FriendlyByteBuf buf) {
         buf.writeUUID(p.matchId);

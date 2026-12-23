@@ -32,4 +32,13 @@ public class PicnicBlanketBlock extends Block {
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean moved) {
+        if (!state.is(newState.getBlock()) && level instanceof net.minecraft.server.level.ServerLevel sl) {
+            ServerInteractionRouter.Handler h = ServerInteractionRouter.getHandler();
+            if (h != null) h.onPicnicBlanketRemoved(sl, pos);
+        }
+        super.onRemove(state, level, pos, newState, moved);
+    }
 }

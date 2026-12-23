@@ -18,6 +18,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -43,7 +44,7 @@ public final class ActivitiesCommand {
                 .then(Commands.literal("list").executes(ctx -> listActivities(ctx.getSource(), rt)))
                 .then(Commands.literal("active").executes(ctx -> listActive(ctx.getSource(), rt)))
                 .then(Commands.literal("scheduled").executes(ctx -> listScheduled(ctx.getSource(), rt)))
-                .then(Commands.literal("games").executes(ctx -> listGames(ctx.getSource())))
+                .then(Commands.literal("games").executes(ctx -> listGames(ctx.getSource(), rt)))
                 .then(Commands.literal("integrations").executes(ctx -> listIntegrations(ctx.getSource(), rt)))
                 .then(Commands.literal("queues").executes(ctx -> showQueues(ctx.getSource(), rt)))
                 .then(Commands.literal("stats").executes(ctx -> showStats(ctx.getSource(), rt)))
@@ -77,13 +78,17 @@ public final class ActivitiesCommand {
                                 .executes(ctx -> stopActivity(ctx.getSource(), rt, StringArgumentType.getString(ctx, "target")))))
                 .then(Commands.literal("recover").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("all").executes(ctx -> recoverAll(ctx.getSource(), rt)))
+                        .then(Commands.literal("match")
+                                .then(Commands.argument("matchId", StringArgumentType.word())
+                                        .executes(ctx -> recoverMatch(ctx.getSource(), rt, StringArgumentType.getString(ctx, "matchId")))))
+                        .then(Commands.literal("board")
+                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                        .executes(ctx -> recoverBoard(ctx.getSource(), rt, BlockPosArgument.getLoadedBlockPos(ctx, "pos")))))
                         .then(Commands.argument("target", EntityArgument.entity())
                                 .executes(ctx -> recoverEntity(ctx.getSource(), rt, EntityArgument.getEntity(ctx, "target")))))
                 .then(Commands.literal("reload").requires(s -> s.hasPermission(2))
                         .executes(ctx -> {
                             rt.locations().invalidateCache();
-                            ctx.getSource().getServer().getPlayerList().getPlayers().forEach(p ->
-                                    rt.activityManager().openJournalScreenForPlayer(p));
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "[MCA: Activities] Cleared location cache; run /reload to reload JSON datapacks."), true);
                             return 1;
@@ -94,7 +99,12 @@ public final class ActivitiesCommand {
                                         .then(Commands.argument("npc", EntityArgument.entity())
                                                 .executes(ctx -> devStart(ctx.getSource(), rt,
                                                         ResourceLocationArgument.getId(ctx, "activity"),
-                                                        EntityArgument.getEntity(ctx, "npc"))))))));
+                                                        EntityArgument.getEntity(ctx, "npc"), null))
+                                                .then(Commands.argument("opponent", EntityArgument.entity())
+                                                        .executes(ctx -> devStart(ctx.getSource(), rt,
+                                                                ResourceLocationArgument.getId(ctx, "activity"),
+                                                                EntityArgument.getEntity(ctx, "npc"),
+                                                                EntityArgument.getEntity(ctx, "opponent")))))))));
     }
 
     private static int listActivities(CommandSourceStack src, ActivitiesRuntime rt) {
@@ -134,13 +144,18 @@ public final class ActivitiesCommand {
         return count;
     }
 
-    private static int listGames(CommandSourceStack src) {
+    private static int listGames(CommandSourceStack src, ActivitiesRuntime rt) {
         ActivitiesSavedData data = ActivitiesSavedData.get(src.getServer());
         int active = 0;
         for (var c : data.chessMatches().values()) {
             if (!c.getStatus().isTerminal()) active++;
+            var meta = data.matchMeta().get(c.getMatchId());
+            var res = rt.tabletopGames().reservations().getByMatch(c.getMatchId()).orElse(null);
             src.sendSuccess(() -> Component.literal(" - Chess " + c.getMatchId() + " " + c.getWhiteName() + " vs "
-                    + c.getBlackName() + " status=" + c.getStatus() + " rev=" + c.getRevision()), false);
+                    + c.getBlackName() + " status=" + c.getStatus() + " rev=" + c.getRevision()
+                    + (res != null ? " @" + res.boardKey().compactLabel() + " gen=" + res.generation() : "")
+                    + (meta != null && meta.clockPaired ? " clock=" + (meta.whiteClockMs / 1000) + "s/" + (meta.blackClockMs / 1000) + "s" : "")
+                    + (meta != null && meta.paused ? " [PAUSED]" : "")), false);
         }
         for (var d : data.diceMatches().values()) {
             if (!d.getStatus().isTerminal()) active++;
@@ -149,15 +164,30 @@ public final class ActivitiesCommand {
         }
         for (var c4 : data.connectFourMatches().values()) {
             if (!c4.getStatus().isTerminal()) active++;
-            src.sendSuccess(() -> Component.literal(" - ConnectFour " + c4.getMatchId() + " status=" + c4.getStatus()), false);
+            var res = rt.tabletopGames().reservations().getByMatch(c4.getMatchId()).orElse(null);
+            src.sendSuccess(() -> Component.literal(" - ConnectFour " + c4.getMatchId() + " " + c4.getPlayerOneName()
+                    + " vs " + c4.getPlayerTwoName() + " status=" + c4.getStatus() + " rev=" + c4.getRevision()
+                    + " pieces=" + c4.getTotalPieces()
+                    + (res != null ? " @" + res.boardKey().compactLabel() + " gen=" + res.generation() : "")), false);
         }
         for (var ttt : data.ticTacToeMatches().values()) {
             if (!ttt.getStatus().isTerminal()) active++;
-            src.sendSuccess(() -> Component.literal(" - TicTacToe " + ttt.getMatchId() + " status=" + ttt.getStatus()), false);
+            var res = rt.tabletopGames().reservations().getByMatch(ttt.getMatchId()).orElse(null);
+            src.sendSuccess(() -> Component.literal(" - TicTacToe " + ttt.getMatchId() + " " + ttt.getPlayerOneName()
+                    + " vs " + ttt.getPlayerTwoName() + " status=" + ttt.getStatus() + " rev=" + ttt.getRevision()
+                    + " moves=" + ttt.getMoveCount()
+                    + (res != null ? " @" + res.boardKey().compactLabel() + " gen=" + res.generation() : "")), false);
         }
         int fActive = active;
+        var w = rt.tabletopGames().aiWorker().diagnostics();
         src.sendSuccess(() -> Component.literal("Active matches: " + fActive
-                + ", archived history entries: " + data.matchHistory().snapshot().size()), false);
+                + ", reserved boards: " + rt.tabletopGames().reservations().allReservations().size()
+                + ", history: " + data.matchHistory().snapshot().size()
+                + ", lastMismatch=" + rt.tabletopGames().lastMismatchSummary()
+                + ", aiWorker=[active=" + w.activeCount() + "/" + w.workerThreads()
+                + " q=" + w.queueSize() + "/" + w.queueCapacity()
+                + " last=" + w.lastElapsedMs() + "ms d=" + w.lastDepth() + " n=" + w.lastNodes()
+                + " cancel=" + w.cancelledCount() + "]"), false);
         return Math.max(1, fActive);
     }
 
@@ -169,32 +199,53 @@ public final class ActivitiesCommand {
             src.sendSuccess(() -> Component.literal(" - " + e.displayName() + " [" + e.modId() + "]: "
                     + e.status() + (e.detail().isBlank() ? "" : " (" + e.detail() + ")")), false);
         }
+        src.sendSuccess(() -> Component.literal("Table Top Craft detail: " + rt.ttcBridge().diagnosticSummary()), false);
         return all.size();
     }
 
     private static int showQueues(CommandSourceStack src, ActivitiesRuntime rt) {
         var q = rt.activityManager().getWorkQueue();
-        src.sendSuccess(() -> Component.literal("Pending bounded work queue items: " + q.size()
+        var w = rt.tabletopGames().aiWorker().diagnostics();
+        src.sendSuccess(() -> Component.literal("Work queue: pending=" + q.size()
                 + ", processed=" + q.getProcessedCount() + ", dropped=" + q.getDroppedCount()
-                + ", activeInstances=" + rt.activityManager().activeInstances(src.getServer()).size()), false);
+                + ", activeInstances=" + rt.activityManager().activeInstances(src.getServer()).size()
+                + " | AI worker: active=" + w.activeCount() + "/" + w.workerThreads()
+                + ", queued=" + w.queueSize() + "/" + w.queueCapacity()
+                + ", done=" + w.completedCount() + ", cancelled=" + w.cancelledCount()
+                + ", rejected=" + w.rejectedCount() + ", failed=" + w.failedCount()), false);
         return 1;
     }
 
     private static int showStats(CommandSourceStack src, ActivitiesRuntime rt) {
         Map<String, String> snap = rt.metrics().snapshotMap();
-        src.sendSuccess(() -> Component.literal("Performance metrics: " + snap), false);
+        var w = rt.tabletopGames().aiWorker().diagnostics();
+        src.sendSuccess(() -> Component.literal("Performance metrics: " + snap
+                + " | aiLastDepth=" + w.lastDepth() + " aiLastMs=" + w.lastElapsedMs()
+                + " aiLastNodes=" + w.lastNodes()
+                + " reservedBoards=" + rt.tabletopGames().reservations().allReservations().size()), false);
         return 1;
     }
 
     private static int exportDiagnostics(CommandSourceStack src, ActivitiesRuntime rt) {
         ActivitiesSavedData data = ActivitiesSavedData.get(src.getServer());
+        var w = rt.tabletopGames().aiWorker().diagnostics();
         String summary = "MCA: Activities v" + net.neoforged.fml.ModList.get().getModContainerById("mcaactivities")
-                .map(mod -> mod.getModInfo().getVersion().toString()).orElse("?") + " Export | active=" + rt.activityManager().activeInstances(src.getServer()).size()
+                .map(mod -> mod.getModInfo().getVersion().toString()).orElse("?")
+                + " Export | schema=" + ActivitiesSavedData.SCHEMA_VERSION
+                + " active=" + rt.activityManager().activeInstances(src.getServer()).size()
                 + " prefs=" + data.preferences().size()
+                + " gameProfiles=" + data.npcGameProfiles().size()
                 + " invites=" + data.invitations().size()
                 + " markers=" + data.markers().size()
                 + " chess=" + data.chessMatches().size()
+                + " connectFour=" + data.connectFourMatches().size()
+                + " ticTacToe=" + data.ticTacToeMatches().size()
                 + " dice=" + data.diceMatches().size()
+                + " reserved=" + rt.tabletopGames().reservations().allReservations().size()
+                + " ttc=(" + rt.ttcBridge().diagnosticSummary() + ")"
+                + " aiWorker=(done=" + w.completedCount() + ",cancel=" + w.cancelledCount() + ",lastMs=" + w.lastElapsedMs() + ")"
+                + " lastMismatch=" + rt.tabletopGames().lastMismatchSummary()
+                + " loadDiag=" + data.loadDiagnostics().size()
                 + " metrics=" + rt.metrics().snapshotMap();
         src.sendSuccess(() -> Component.literal(summary), false);
         return 1;
@@ -302,6 +353,30 @@ public final class ActivitiesCommand {
         return 1;
     }
 
+    private static int recoverMatch(CommandSourceStack src, ActivitiesRuntime rt, String rawId) {
+        try {
+            UUID matchId = UUID.fromString(rawId);
+            if (rt.tabletopGames().recoverSingleMatch(src.getServer(), matchId)) {
+                src.sendSuccess(() -> Component.literal("Released tabletop match " + matchId + " cleanly without altering unrelated boards."), true);
+                return 1;
+            }
+            src.sendFailure(Component.literal("No active or reserved tabletop match found for " + matchId));
+            return 0;
+        } catch (IllegalArgumentException ex) {
+            src.sendFailure(Component.literal("Invalid match UUID: " + rawId));
+            return 0;
+        }
+    }
+
+    private static int recoverBoard(CommandSourceStack src, ActivitiesRuntime rt, BlockPos pos) {
+        if (rt.tabletopGames().recoverSingleBoard(src.getLevel(), pos)) {
+            src.sendSuccess(() -> Component.literal("Released tabletop reservation at " + pos.toShortString() + " without resetting board blocks."), true);
+            return 1;
+        }
+        src.sendFailure(Component.literal("No active tabletop reservation at " + pos.toShortString()));
+        return 0;
+    }
+
     private static int recoverEntity(CommandSourceStack src, ActivitiesRuntime rt, Entity ent) {
         if (ent instanceof ServerPlayer sp) {
             rt.activityManager().leaveOrWithdrawPlayer(sp, "admin_recovery");
@@ -316,7 +391,8 @@ public final class ActivitiesCommand {
         return 1;
     }
 
-    private static int devStart(CommandSourceStack src, ActivitiesRuntime rt, ResourceLocation actId, Entity ent) {
+    private static int devStart(CommandSourceStack src, ActivitiesRuntime rt, ResourceLocation actId,
+                                Entity ent, Entity opponentEnt) {
         if (!(ent instanceof LivingEntity npc) || !McaCompat.isMcaVillager(npc)) {
             src.sendFailure(Component.literal("Target must be an MCA villager."));
             return 0;
@@ -331,10 +407,21 @@ public final class ActivitiesCommand {
                 .orElse(new LocationAnchorSnapshot(src.getLevel().dimension().location().toString(),
                         p.getX(), p.getY(), p.getZ(), "dev_anchor", "dev",
                         List.of(new LocationAnchorSnapshot.BlockCoord(p.getX(), p.getY(), p.getZ(), 0.0f)), "Dev Spot", ""));
-        List<LivingEntity> participants = src.getPlayer() != null ? List.of(src.getPlayer(), npc) : List.of(npc);
-        var started = rt.activityManager().startDirectActivity(src.getLevel(), specOpt.get(), participants, loc, false);
+        List<LivingEntity> participants;
+        if (opponentEnt instanceof LivingEntity opp && !opp.getUUID().equals(npc.getUUID())) {
+            participants = List.of(npc, opp);
+        } else if (src.getPlayer() != null) {
+            participants = List.of(src.getPlayer(), npc);
+        } else if (src.getEntity() instanceof LivingEntity actor && !actor.getUUID().equals(npc.getUUID())) {
+            participants = List.of(actor, npc);
+        } else {
+            participants = List.of(npc);
+        }
+        boolean autonomous = participants.stream().allMatch(McaCompat::isMcaVillager);
+        var started = rt.activityManager().startDirectActivity(src.getLevel(), specOpt.get(), participants, loc, autonomous);
         if (started.isPresent()) {
-            src.sendSuccess(() -> Component.literal("Started " + specOpt.get().id() + " -> " + started.get().getInstanceId()), true);
+            src.sendSuccess(() -> Component.literal("Started " + specOpt.get().id() + " -> " + started.get().getInstanceId()
+                    + " @" + loc.x() + "," + loc.y() + "," + loc.z() + " (" + loc.blockKind() + ")"), true);
             return 1;
         }
         src.sendFailure(Component.literal("Could not start " + specOpt.get().id()));

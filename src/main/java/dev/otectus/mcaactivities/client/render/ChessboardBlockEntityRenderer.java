@@ -41,14 +41,8 @@ public final class ChessboardBlockEntityRenderer implements BlockEntityRenderer<
         if (!ActivitiesConfig.CLIENT.renderPhysicalBoardPieces.get()) {
             return;
         }
-        String fen = be.getFenSnapshot();
-        if (fen == null || fen.isBlank()) {
-            return;
-        }
-        final ChessPosition pos;
-        try {
-            pos = ChessPosition.fromFen(fen);
-        } catch (IllegalArgumentException ignored) {
+        final ChessPosition pos = be.getCachedPosition();
+        if (pos == null) {
             return;
         }
 

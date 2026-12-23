@@ -35,7 +35,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Reloads datapack categories, activities, stories, and dialogue entries cleanly
+ * Reloads datapack categories, activities, stories, dialogue, and profession preference defaults cleanly
  * under `data/<namespace>/mcaactivities/*`, validating schemas and safely migrating active state.
  */
 public final class ActivitiesDataReloadListener extends SimplePreparableReloadListener<ActivitiesDataReloadListener.ParsedBundle> {
@@ -46,19 +46,22 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
             Set<String> categories,
             List<ActivityDefinitionSpec> definitions,
             List<StoryEntry> stories,
-            List<DialogueSelector.DialogueCandidate> dialogue
+            List<DialogueSelector.DialogueCandidate> dialogue,
+            Map<String, Map<String, Double>> professionDefaults
     ) {}
 
     private final ActivityRegistryImpl registry;
     private final List<StoryEntry> stories = new ArrayList<>();
     private final DialogueSelector dialogueSelector = new DialogueSelector();
+    private final Map<String, Map<String, Double>> professionDefaults = new LinkedHashMap<>();
     private final Consumer<Map<String, SchemaValidator.ReloadImpact>> reloadImpactHandler;
 
     public ActivitiesDataReloadListener(ActivityRegistryImpl registry,
                                         Consumer<Map<String, SchemaValidator.ReloadImpact>> reloadImpactHandler) {
         this.registry = registry;
         this.reloadImpactHandler = reloadImpactHandler;
-        seedFallbackContent();
+        seedFallbackStories();
+        seedFallbackDialogue();
     }
 
     public List<StoryEntry> stories() {
@@ -71,7 +74,25 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
         return dialogueSelector;
     }
 
-    private void seedFallbackContent() {
+    public Map<String, Double> professionDefaultsFor(String professionId) {
+        if (professionId == null || professionId.isBlank()) return Map.of();
+        String norm = professionId.trim().toLowerCase(java.util.Locale.ROOT);
+        synchronized (professionDefaults) {
+            Map<String, Double> exact = professionDefaults.get(norm);
+            if (exact != null) return exact;
+            if (!norm.contains(":")) {
+                Map<String, Double> mc = professionDefaults.get("minecraft:" + norm);
+                if (mc != null) return mc;
+            } else {
+                int colon = norm.lastIndexOf(':');
+                Map<String, Double> bare = professionDefaults.get(norm.substring(colon + 1));
+                if (bare != null) return bare;
+            }
+            return Map.of();
+        }
+    }
+
+    private void seedFallbackStories() {
         synchronized (stories) {
             stories.clear();
             stories.add(new StoryEntry("mcaactivities:old_mill_lantern", StoryEntry.ProvenanceType.FICTIONAL_FOLKTALE,
@@ -84,6 +105,9 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
                     "folktale", "story.mcaactivities.folktale.carp.title",
                     List.of("story.mcaactivities.folktale.carp.1", "story.mcaactivities.folktale.carp.2"), 2, 10));
         }
+    }
+
+    private void seedFallbackDialogue() {
         dialogueSelector.clear();
         dialogueSelector.register(new DialogueSelector.DialogueCandidate("dialogue.mcaactivities.active.quiet.1", "quiet", "", "", true, 10));
         dialogueSelector.register(new DialogueSelector.DialogueCandidate("dialogue.mcaactivities.active.quiet.2", "quiet", "", "", true, 10));
@@ -111,6 +135,7 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
         List<ActivityDefinitionSpec> defs = new ArrayList<>();
         List<StoryEntry> parsedStories = new ArrayList<>();
         List<DialogueSelector.DialogueCandidate> parsedDialogue = new ArrayList<>();
+        Map<String, Map<String, Double>> parsedProfDefaults = new LinkedHashMap<>();
 
         for (Map.Entry<ResourceLocation, Resource> e : listJson(rm, FOLDER_ROOT + "/categories").entrySet()) {
             try (Reader r = e.getValue().openAsReader()) {
@@ -160,11 +185,40 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
             }
         }
 
-        return new ParsedBundle(Set.copyOf(cats), List.copyOf(defs), List.copyOf(parsedStories), List.copyOf(parsedDialogue));
+        for (Map.Entry<ResourceLocation, Resource> e : listJson(rm, FOLDER_ROOT + "/preferences").entrySet()) {
+            try (Reader r = e.getValue().openAsReader()) {
+                JsonObject obj = JsonParser.parseReader(r).getAsJsonObject();
+                if (obj.has("professions") && obj.get("professions").isJsonObject()) {
+                    JsonObject profs = obj.getAsJsonObject("professions");
+                    for (Map.Entry<String, JsonElement> pe : profs.entrySet()) {
+                        if (!pe.getValue().isJsonObject()) continue;
+                        Map<String, Double> axes = new LinkedHashMap<>();
+                        for (Map.Entry<String, JsonElement> ae : pe.getValue().getAsJsonObject().entrySet()) {
+                            if (ae.getValue().isJsonPrimitive() && ae.getValue().getAsJsonPrimitive().isNumber()) {
+                                axes.put(ae.getKey(), ae.getValue().getAsDouble());
+                            }
+                        }
+                        if (!axes.isEmpty()) {
+                            parsedProfDefaults.put(pe.getKey().trim().toLowerCase(java.util.Locale.ROOT), Map.copyOf(axes));
+                        }
+                    }
+                }
+            } catch (Exception ex) {
+                McaActivitiesMod.LOGGER.warn("Skipping invalid preferences datapack {}: {}", e.getKey(), ex.getMessage());
+            }
+        }
+
+        return new ParsedBundle(Set.copyOf(cats), List.copyOf(defs), List.copyOf(parsedStories),
+                List.copyOf(parsedDialogue), Map.copyOf(parsedProfDefaults));
     }
 
     @Override
     protected void apply(ParsedBundle bundle, ResourceManager rm, ProfilerFiller profiler) {
+        applyBundle(bundle);
+    }
+
+    /** Applies a parsed bundle cleanly without duplicating built-in dialogue or stories (MA-021). */
+    public void applyBundle(ParsedBundle bundle) {
         Map<String, ActivityDefinitionSpec> beforeMap = new LinkedHashMap<>();
         for (ActivityDefinitionSpec s : registry.all()) {
             beforeMap.put(s.id(), s);
@@ -184,18 +238,29 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
             reloadImpactHandler.accept(impacts);
         }
 
-        seedFallbackContent();
-        if (!bundle.stories().isEmpty()) {
+        if (bundle.stories().isEmpty()) {
+            seedFallbackStories();
+        } else {
             synchronized (stories) {
                 Map<String, StoryEntry> dedup = new LinkedHashMap<>();
-                for (StoryEntry se : stories) dedup.put(se.id(), se);
                 for (StoryEntry se : bundle.stories()) dedup.put(se.id(), se);
                 stories.clear();
                 stories.addAll(dedup.values());
             }
         }
-        for (DialogueSelector.DialogueCandidate c : bundle.dialogue()) {
-            dialogueSelector.register(c);
+
+        if (bundle.dialogue().isEmpty()) {
+            seedFallbackDialogue();
+        } else {
+            dialogueSelector.clear();
+            for (DialogueSelector.DialogueCandidate c : bundle.dialogue()) {
+                dialogueSelector.register(c);
+            }
+        }
+
+        synchronized (professionDefaults) {
+            professionDefaults.clear();
+            professionDefaults.putAll(bundle.professionDefaults());
         }
     }
 

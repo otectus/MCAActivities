@@ -20,6 +20,14 @@ public final class ChessPosition {
     private static final int[] KNIGHT_OFFSETS = {-17, -15, -10, -6, 6, 10, 15, 17};
     private static final int[] KING_OFFSETS = {-9, -8, -7, -1, 1, 7, 8, 9};
 
+    public record AdoptionValidation(
+            boolean valid,
+            ChessPosition position,
+            boolean alreadyTerminal,
+            String terminalReason,
+            String errorKey
+    ) {}
+
     private final int[] board;
     private final PieceColor sideToMove;
     private final int castlingRights;
@@ -127,8 +135,86 @@ public final class ChessPosition {
         return new ChessPosition(squares, side, castling, ep, halfmove, fullmove);
     }
 
+    /**
+     * Strictly validates a FEN setup for adopting an existing physical TTC chess board into a managed match.
+     * Checks king counts/adjacency, opponent-not-in-check, pawn ranks, castling consistency, en passant legality,
+     * and whether the position is already terminal.
+     */
+    public static AdoptionValidation validateForAdoption(String fen) {
+        ChessPosition pos;
+        try {
+            pos = fromFen(fen);
+        } catch (IllegalArgumentException ex) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_fen");
+        }
+
+        int wkCount = 0;
+        int bkCount = 0;
+        int wkSq = -1;
+        int bkSq = -1;
+        for (int sq = 0; sq < 64; sq++) {
+            int p = pos.board[sq];
+            if (p == WK) { wkCount++; wkSq = sq; }
+            else if (p == BK) { bkCount++; bkSq = sq; }
+            else if (p == WP || p == BP) {
+                int r = Square.rankFromTop(sq);
+                if (r == 0 || r == 7) {
+                    return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_pawn_rank");
+                }
+            }
+        }
+        if (wkCount != 1 || bkCount != 1) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_kings");
+        }
+        int df = Math.abs(Square.file(wkSq) - Square.file(bkSq));
+        int dr = Math.abs(Square.rankFromTop(wkSq) - Square.rankFromTop(bkSq));
+        if (df <= 1 && dr <= 1) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.adjacent_kings");
+        }
+        // Side NOT to move cannot already be in check
+        if (pos.isInCheck(pos.sideToMove.opposite())) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.opponent_in_check");
+        }
+        // Castling rights must match king and rook placement
+        if ((pos.castlingRights & CASTLE_WK) != 0 && (pos.board[Square.E1] != WK || pos.board[Square.H1] != WR)) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_castling");
+        }
+        if ((pos.castlingRights & CASTLE_WQ) != 0 && (pos.board[Square.E1] != WK || pos.board[Square.A1] != WR)) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_castling");
+        }
+        if ((pos.castlingRights & CASTLE_BK) != 0 && (pos.board[Square.E8] != BK || pos.board[Square.H8] != BR)) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_castling");
+        }
+        if ((pos.castlingRights & CASTLE_BQ) != 0 && (pos.board[Square.E8] != BK || pos.board[Square.A8] != BR)) {
+            return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_castling");
+        }
+        // En passant validation
+        if (pos.enPassantSquare >= 0) {
+            int epRank = Square.rankFromTop(pos.enPassantSquare);
+            int expectedEpRank = pos.sideToMove == PieceColor.WHITE ? 2 : 5;
+            if (epRank != expectedEpRank || pos.board[pos.enPassantSquare] != EMPTY) {
+                return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_en_passant");
+            }
+            int pawnSq = pos.sideToMove == PieceColor.WHITE ? pos.enPassantSquare + 8 : pos.enPassantSquare - 8;
+            int originSq = pos.sideToMove == PieceColor.WHITE ? pos.enPassantSquare - 8 : pos.enPassantSquare + 8;
+            int expectedPawn = pos.sideToMove == PieceColor.WHITE ? BP : WP;
+            if (pos.board[pawnSq] != expectedPawn || pos.board[originSq] != EMPTY) {
+                return new AdoptionValidation(false, null, false, "", "game.mcaactivities.chess.invalid_en_passant");
+            }
+        }
+
+        if (ChessMoveGenerator.generateLegalMoves(pos).isEmpty()) {
+            String term = pos.isInCheck(pos.sideToMove) ? "CHECKMATE" : "STALEMATE";
+            return new AdoptionValidation(true, pos, true, term, "");
+        }
+        if (pos.hasInsufficientMaterial()) {
+            return new AdoptionValidation(true, pos, true, "DRAW_INSUFFICIENT_MATERIAL", "");
+        }
+        return new AdoptionValidation(true, pos, false, "", "");
+    }
+
     public String toFen() {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(72);
         for (int r = 0; r < 8; r++) {
             int empty = 0;
             for (int f = 0; f < 8; f++) {
@@ -164,7 +250,27 @@ public final class ChessPosition {
         return sb.toString();
     }
 
+    /** Placement + side + castling + representable en passant (4-field key for physical TTC comparison). */
+    public String toPhysicalKey() {
+        String fen = toFen();
+        int sp1 = fen.indexOf(' ');
+        int sp2 = fen.indexOf(' ', sp1 + 1);
+        int sp3 = fen.indexOf(' ', sp2 + 1);
+        int sp4 = fen.indexOf(' ', sp3 + 1);
+        return sp4 > 0 ? fen.substring(0, sp4) : fen;
+    }
+
+    public String toPlacementAndSideKey() {
+        String fen = toFen();
+        int sp1 = fen.indexOf(' ');
+        int sp2 = fen.indexOf(' ', sp1 + 1);
+        return sp2 > 0 ? fen.substring(0, sp2) : fen;
+    }
+
     public int pieceAt(int sq) {
+        if (sq < 0 || sq >= 64) {
+            return EMPTY;
+        }
         return board[sq];
     }
 
@@ -179,18 +285,39 @@ public final class ChessPosition {
     public int fullmoveNumber() { return fullmoveNumber; }
     public long zobristHash() { return zobristHash; }
 
+    /**
+     * FIDE repetition hash: includes piece placement, side to move, castling rights,
+     * and en passant file ONLY when an en passant capture is strictly legal (not pinned).
+     */
     public long repetitionHash() {
         if (enPassantSquare < 0) {
             return zobristHash;
         }
-        boolean hasLegalEp = false;
-        for (ChessMove m : ChessMoveGenerator.generateLegalMoves(this)) {
-            if (m.enPassant()) {
-                hasLegalEp = true;
-                break;
+        return hasLegalEnPassantCapture()
+                ? zobristHash
+                : (zobristHash ^ Zobrist.EN_PASSANT_FILE[Square.file(enPassantSquare)]);
+    }
+
+    public boolean hasLegalEnPassantCapture() {
+        if (enPassantSquare < 0) return false;
+        int epFile = Square.file(enPassantSquare);
+        int epRank = Square.rankFromTop(enPassantSquare);
+        int pawnCode = sideToMove == PieceColor.WHITE ? WP : BP;
+        int pawnRank = sideToMove == PieceColor.WHITE ? epRank + 1 : epRank - 1;
+        if (pawnRank < 0 || pawnRank > 7) return false;
+
+        for (int df = -1; df <= 1; df += 2) {
+            int pf = epFile + df;
+            if (pf < 0 || pf > 7) continue;
+            int fromSq = Square.of(pf, pawnRank);
+            if (board[fromSq] == pawnCode) {
+                ChessMove epMove = new ChessMove(fromSq, enPassantSquare, null, true, true, false, false, false);
+                if (!apply(epMove).isInCheck(sideToMove)) {
+                    return true;
+                }
             }
         }
-        return hasLegalEp ? zobristHash : (zobristHash ^ Zobrist.EN_PASSANT_FILE[Square.file(enPassantSquare)]);
+        return false;
     }
 
     public int kingSquare(PieceColor color) {
@@ -256,7 +383,6 @@ public final class ChessPosition {
         int r = Square.rankFromTop(sq);
         int f = Square.file(sq);
 
-        // Pawn attacks: white pawn attacks upward (-7, -9); black pawn attacks downward (+7, +9).
         int pawnCode = attacker == PieceColor.WHITE ? WP : BP;
         int pawnSourceRank = attacker == PieceColor.WHITE ? r + 1 : r - 1;
         if (pawnSourceRank >= 0 && pawnSourceRank < 8) {
@@ -264,7 +390,6 @@ public final class ChessPosition {
             if (f < 7 && board[Square.of(f + 1, pawnSourceRank)] == pawnCode) return true;
         }
 
-        // Knight attacks
         int knightCode = attacker == PieceColor.WHITE ? WN : BN;
         for (int off : KNIGHT_OFFSETS) {
             int nsq = sq + off;
@@ -277,7 +402,6 @@ public final class ChessPosition {
             }
         }
 
-        // King attacks
         int kingCode = attacker == PieceColor.WHITE ? WK : BK;
         for (int off : KING_OFFSETS) {
             int ksq = sq + off;
@@ -289,7 +413,6 @@ public final class ChessPosition {
             }
         }
 
-        // Orthogonal rays (rook/queen)
         int rookCode = attacker == PieceColor.WHITE ? WR : BR;
         int queenCode = attacker == PieceColor.WHITE ? WQ : BQ;
         int[][] orthoDirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
@@ -307,7 +430,6 @@ public final class ChessPosition {
             }
         }
 
-        // Diagonal rays (bishop/queen)
         int bishopCode = attacker == PieceColor.WHITE ? WB : BB;
         int[][] diagDirs = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
         for (int[] dir : diagDirs) {
@@ -351,20 +473,13 @@ public final class ChessPosition {
                     blackBishopSq = sq;
                 }
                 default -> {
-                    // Pawn, Rook, or Queen present -> sufficient material
                     return false;
                 }
             }
         }
-        if (whiteMinor == 0 && blackMinor == 0) {
-            return true; // K vs K
-        }
-        if (whiteMinor == 1 && blackMinor == 0) {
-            return true; // K+B vs K or K+N vs K
-        }
-        if (blackMinor == 1 && whiteMinor == 0) {
-            return true; // K vs K+B or K vs K+N
-        }
+        if (whiteMinor == 0 && blackMinor == 0) return true;
+        if (whiteMinor == 1 && blackMinor == 0) return true;
+        if (blackMinor == 1 && whiteMinor == 0) return true;
         if (whiteMinor == 1 && blackMinor == 1 && whiteBishops == 1 && blackBishops == 1) {
             return Square.isLightSquare(whiteBishopSq) == Square.isLightSquare(blackBishopSq);
         }

@@ -115,8 +115,8 @@ public final class ActivityJournalScreen extends Screen {
                 int idx = scroll + i;
                 if (idx >= invs.size()) break;
                 S2COpenJournalPacket.InvitationDto inv = invs.get(idx);
+                int ry = wellY + 6 + i * 37;
                 if ("PENDING".equals(inv.state())) {
-                    int ry = wellY + 6 + i * 37;
                     addRenderableWidget(ActivitiesButton.plain(
                             x0 + PANEL_W - 166, ry + 14, 44, 16,
                             Component.translatable("gui.mcaactivities.journal.accept"),
@@ -129,6 +129,20 @@ public final class ActivityJournalScreen extends Screen {
                             x0 + PANEL_W - 72, ry + 14, 46, 16,
                             Component.translatable("gui.mcaactivities.journal.decline"),
                             b -> sendInv(C2SInvitationActionPacket.Action.DECLINE, inv)));
+                } else if ("POSTPONED".equals(inv.state())) {
+                    addRenderableWidget(ActivitiesButton.plain(
+                            x0 + PANEL_W - 119, ry + 14, 44, 16,
+                            Component.translatable("gui.mcaactivities.journal.accept"),
+                            b -> sendInv(C2SInvitationActionPacket.Action.ACCEPT, inv)));
+                    addRenderableWidget(ActivitiesButton.plain(
+                            x0 + PANEL_W - 72, ry + 14, 46, 16,
+                            Component.translatable("gui.mcaactivities.journal.decline"),
+                            b -> sendInv(C2SInvitationActionPacket.Action.DECLINE, inv)));
+                } else if ("ACCEPTED".equals(inv.state())) {
+                    addRenderableWidget(ActivitiesButton.plain(
+                            x0 + PANEL_W - 76, ry + 14, 50, 16,
+                            Component.translatable("gui.mcaactivities.journal.cancel"),
+                            b -> sendInv(C2SInvitationActionPacket.Action.CANCEL, inv)));
                 }
             }
         }
@@ -158,8 +172,8 @@ public final class ActivityJournalScreen extends Screen {
     }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double delta) {
-        int next = Math.max(0, Math.min(maxScroll(), scroll + (delta < 0 ? 1 : -1)));
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        int next = Math.max(0, Math.min(maxScroll(), scroll + (scrollY < 0 ? 1 : -1)));
         if (next != scroll) {
             scroll = next;
             layoutWidgets();
@@ -167,7 +181,6 @@ public final class ActivityJournalScreen extends Screen {
         return true;
     }
 
-    // The themed panel already draws its own backdrop before rendering widgets.
     @Override
     public void renderBackground(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {}
 
@@ -210,7 +223,9 @@ public final class ActivityJournalScreen extends Screen {
                     String head = Component.translatable(inv.titleKey()).getString() + " — " + inv.senderName();
                     ActivitiesTextures.drawFitted(gg, this.font, Component.literal(head),
                             textX, ry + 3, contentMaxW, ActivitiesPalette.PARCHMENT_INK, false);
-                    int detailMaxW = "PENDING".equals(inv.state()) ? Math.max(40, contentMaxW - 150) : contentMaxW;
+                    int detailMaxW = ("PENDING".equals(inv.state()) || "POSTPONED".equals(inv.state()))
+                            ? Math.max(40, contentMaxW - 150)
+                            : ("ACCEPTED".equals(inv.state()) ? Math.max(40, contentMaxW - 60) : contentMaxW);
                     ActivitiesTextures.drawFitted(gg, this.font,
                             Component.literal(inv.state() + " @ " + inv.locationName()),
                             textX, ry + 16, detailMaxW, ActivitiesPalette.PARCHMENT_INK_MUTED, false);
@@ -231,8 +246,9 @@ public final class ActivityJournalScreen extends Screen {
                     if (i > 0) {
                         gg.fill(textX, ry - 1, wellX + wellW - (hasScroll ? 20 : 8), ry, 0x335A3E1A);
                     }
+                    String axisKey = it.axis().startsWith("interest.") ? it.axis() : "interest.mcaactivities." + it.axis();
                     String line = it.npcName() + ": " + Component.translatable(it.qualitativeKey()).getString()
-                            + " " + Component.translatable(it.axis()).getString();
+                            + " " + Component.translatable(axisKey).getString();
                     ActivitiesTextures.drawFitted(gg, this.font, Component.literal(line),
                             textX, ry + 4, contentMaxW, ActivitiesPalette.PARCHMENT_INK, false);
                 }
@@ -277,12 +293,12 @@ public final class ActivityJournalScreen extends Screen {
                     if (i > 0) {
                         gg.fill(textX, ry - 1, wellX + wellW - (hasScroll ? 20 : 8), ry, 0x335A3E1A);
                     }
-                    Component line = Component.literal(m.participants() + " — " + m.outcomeText());
-                    if (m.count() > 1) {
-                        line = line.copy().append(Component.translatable(
-                                "gui.mcaactivities.journal.count_suffix", m.count()));
+                    String label = (m.sidesText() != null && !m.sidesText().isBlank() ? m.sidesText() : m.participants())
+                            + " — " + m.outcomeText();
+                    if (m.count() > 0) {
+                        label += " (" + m.count() + " moves" + (m.elapsedSeconds() > 0 ? ", " + m.elapsedSeconds() + "s" : "") + ")";
                     }
-                    ActivitiesTextures.drawFitted(gg, this.font, line,
+                    ActivitiesTextures.drawFitted(gg, this.font, Component.literal(label),
                             textX, ry + 4, contentMaxW, ActivitiesPalette.PARCHMENT_INK, false);
                 }
             }

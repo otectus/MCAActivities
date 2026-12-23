@@ -132,8 +132,6 @@ public final class McaBinding {
     public static final Member TRAITS_GET_TRAITS = virtual(C_TRAITS, "getTraits", Object.class, 0);
     public static final Member TRAIT_GET_ID = optionalVirtual(C_TRAIT, "getId", Object.class, 0);
     public static final Member TRAIT_ID_LEGACY = optionalVirtual(C_TRAIT, "id", Object.class, 0);
-    public static final Member GET_VILLAGER_INVENTORY = optionalVirtual(C_VILLAGER, "getInventory", Object.class, 0);
-    public static final Member VILLAGER_INVENTORY_FIELD = optionalGetter(C_VILLAGER, "inventory");
     public static final Member GET_INTERACTIONS = virtual(C_VILLAGER, "getInteractions", Object.class, 0);
     public static final Member GET_INTERACTING_PLAYER = virtual(C_COMMAND_HANDLER, "getInteractingPlayer", Object.class, 0);
     public static final Member SEND_CHAT_MESSAGE_COMPONENT = virtual(C_VILLAGER, "sendChatMessage", Object.class, 2);
@@ -145,7 +143,6 @@ public final class McaBinding {
     public static final Member BRAIN_GET_MOOD_VALUE = optionalVirtual(C_BRAIN, "getMoodValue", int.class, 0);
     public static final Member BRAIN_MODIFY_MOOD_VALUE = optionalVirtual(C_BRAIN, "modifyMoodValue", void.class, 1);
     public static final Member BRAIN_IS_PANICKING = virtual(C_BRAIN, "isPanicking", boolean.class, 0);
-    public static final Member BRAIN_SHOULD_GRIEVE = optionalVirtual(C_BRAIN, "shouldGrieve", boolean.class, 0);
     public static final Member BRAIN_GET_CURRENT_JOB = virtual(C_BRAIN, "getCurrentJob", Object.class, 0);
     public static final Member BRAIN_GET_MOVE_STATE = optionalVirtual(C_BRAIN, "getMoveState", Object.class, 0);
 
@@ -202,10 +199,10 @@ public final class McaBinding {
     public static final List<Member> MANIFEST = List.of(
             VILLAGER_CLASS, VILLAGER_LIKE_CLASS,
             GET_VILLAGER_BRAIN, GET_LONG_TERM_MEMORY, GET_RESIDENCY, GET_PROFESSION_ID, GET_PROFESSION_NAME, GET_AGE_STATE,
-            GET_TRAITS, TRAITS_GET_TRAITS, TRAIT_GET_ID, TRAIT_ID_LEGACY, GET_VILLAGER_INVENTORY, VILLAGER_INVENTORY_FIELD,
+            GET_TRAITS, TRAITS_GET_TRAITS, TRAIT_GET_ID, TRAIT_ID_LEGACY,
             GET_INTERACTIONS, GET_INTERACTING_PLAYER, SEND_CHAT_MESSAGE_COMPONENT,
             BRAIN_GET_MEMORIES_FOR_PLAYER, BRAIN_REWARD_HEARTS, BRAIN_GET_PERSONALITY, BRAIN_GET_MOOD,
-            BRAIN_GET_MOOD_VALUE, BRAIN_MODIFY_MOOD_VALUE, BRAIN_IS_PANICKING, BRAIN_SHOULD_GRIEVE,
+            BRAIN_GET_MOOD_VALUE, BRAIN_MODIFY_MOOD_VALUE, BRAIN_IS_PANICKING,
             BRAIN_GET_CURRENT_JOB, BRAIN_GET_MOVE_STATE,
             MEMORIES_GET_HEARTS, MEMORIES_MOD_HEARTS, MOOD_GET_NAME,
             LTM_REMEMBER_FOR, LTM_HAS_MEMORY,

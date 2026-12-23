@@ -34,41 +34,76 @@ description='''${mod_description}'''
 [[dependencies.${mod_id}]]
     modId="townstead"
     type="optional"
-    versionRange="[0.7.5,0.9)"
+    versionRange="${townstead_version_range}"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="mcaconversations"
     type="optional"
-    versionRange="[1.0,)"
+    versionRange="${mcaconversations_version_range}"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="mcaquests"
     type="optional"
-    versionRange="[1.6.5,)"
+    versionRange="${mcaquests_version_range}"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="mcareputation"
     type="optional"
-    versionRange="[0.6.0,)"
+    versionRange="${mcareputation_version_range}"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="mcacrime"
     type="optional"
-    versionRange="[0.7.5,)"
+    versionRange="${mcacrime_version_range}"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="mcakingdoms"
     type="optional"
-    versionRange="[0.4.0,)"
+    versionRange="${mcakingdoms_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="effectiveinstruments"
+    type="optional"
+    versionRange="${effectiveinstruments_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="runicskills"
+    type="optional"
+    versionRange="${runicskills_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="runic_races"
+    type="optional"
+    versionRange="${runic_races_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="runic_gods"
+    type="optional"
+    versionRange="${runic_gods_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="immersive_smithing"
+    type="optional"
+    versionRange="${immersive_smithing_version_range}"
     ordering="AFTER"
     side="BOTH"

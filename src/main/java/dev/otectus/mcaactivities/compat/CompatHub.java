@@ -25,8 +25,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.neoforged.fml.ModList;
 
+import java.lang.reflect.Method;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -47,6 +49,10 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
     private CrimeGate crimeGate;
     private KingdomsGate kingdomsGate;
     private TownsteadGate townsteadGate;
+
+    // Purely reflective optional gate for MCA: Mob Compatibility (zero compile/static dependency).
+    private volatile boolean mobCompatResolved;
+    private volatile Method mobCompatMaySocialize;
 
     public CompatHub(IntegrationStatusRegistry statuses, TableTopCraftBoardBridge ttcBridge) {
         this.statuses = statuses;
@@ -115,6 +121,50 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
 
     public boolean isRestrainedOrDetained(ServerLevel level, UUID entityId) {
         return crimeGate != null && crimeGate.isRestrained(level.getServer(), entityId);
+    }
+
+    /**
+     * Optional reflective check against {@code mcamobcompat}'s {@code MobCompatibilityAPI#maySocialize(Entity, Player)}.
+     * Returns {@code true} when MCA: Mob Compatibility is not installed or unavailable, and {@code false} when it
+     * explicitly denies socialization (e.g., hostile or unredeemed creature proxies).
+     */
+    public boolean maySocialize(Entity npc, Player player) {
+        if (npc == null) return false;
+        Method method = resolveMobCompatMaySocialize();
+        if (method == null) return true;
+        try {
+            Object result = method.invoke(null, npc, player);
+            return !(result instanceof Boolean b) || b;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private Method resolveMobCompatMaySocialize() {
+        if (mobCompatResolved) {
+            return mobCompatMaySocialize;
+        }
+        synchronized (this) {
+            if (mobCompatResolved) {
+                return mobCompatMaySocialize;
+            }
+            ModList mods = ModList.get();
+            if (mods == null) {
+                return null;
+            }
+            mobCompatResolved = true;
+            if (!mods.isLoaded("mcamobcompat")) {
+                return null;
+            }
+            try {
+                Class<?> api = Class.forName("dev.otectus.mcamobcompat.api.MobCompatibilityAPI",
+                        false, CompatHub.class.getClassLoader());
+                mobCompatMaySocialize = api.getMethod("maySocialize", Entity.class, Player.class);
+            } catch (Throwable ignored) {
+                mobCompatMaySocialize = null;
+            }
+            return mobCompatMaySocialize;
+        }
     }
 
     public boolean isBusyInTownstead(LivingEntity npc) {

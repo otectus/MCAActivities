@@ -15,7 +15,19 @@ public enum GameEndReason {
     FOUR_IN_ROW,
     THREE_IN_ROW,
     BOARD_FULL,
+    FLAG_FALL,
     TIMEOUT,
     DISCONNECT_TIMEOUT,
-    CANCELED
+    CANCELED;
+
+    public boolean isDraw() {
+        return this == STALEMATE
+                || this == DRAW_AGREEMENT
+                || this == DRAW_INSUFFICIENT_MATERIAL
+                || this == DRAW_THREEFOLD_REPETITION
+                || this == DRAW_FIVEFOLD_REPETITION
+                || this == DRAW_FIFTY_MOVE
+                || this == DRAW_SEVENTY_FIVE_MOVE
+                || this == BOARD_FULL;
+    }
 }

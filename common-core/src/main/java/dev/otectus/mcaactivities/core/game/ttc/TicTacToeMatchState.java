@@ -4,8 +4,11 @@ import dev.otectus.mcaactivities.core.game.GameActionResult;
 import dev.otectus.mcaactivities.core.game.GameEndReason;
 import dev.otectus.mcaactivities.core.game.GameStatus;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -15,11 +18,22 @@ import java.util.UUID;
  */
 public final class TicTacToeMatchState {
     public static final String EMPTY_TTC_GAME = "---/---/---";
-    private static final int[][] WIN_LINES = {
+    public static final int[][] WIN_LINES = {
             {0, 1, 2}, {3, 4, 5}, {6, 7, 8},
             {0, 3, 6}, {1, 4, 7}, {2, 5, 8},
             {0, 4, 8}, {2, 4, 6}
     };
+
+    public record SnapshotValidation(
+            boolean valid,
+            int countX,
+            int countO,
+            int nextTurn,
+            boolean alreadyTerminal,
+            char winnerMark,
+            int[] winningLine,
+            String reasonKey
+    ) {}
 
     private final UUID matchId;
     private final UUID playerOneId;
@@ -31,12 +45,18 @@ public final class TicTacToeMatchState {
     private final Set<UUID> spectators = new LinkedHashSet<>();
 
     private final char[] board = new char[9];
+    private final List<Integer> moveHistory = new ArrayList<>();
+    private String initialBoard = EMPTY_TTC_GAME;
     private int turn = 1; // 1 = 'X', 2 = 'O'
+    private int moveCount = 0;
     private int lastCell = -1;
+    private int[] winningLine = new int[0];
     private GameStatus status = GameStatus.ACTIVE;
     private GameEndReason endReason = GameEndReason.NONE;
     private UUID winnerId;
     private long revision = 1L;
+    private boolean customSetup = false;
+    private boolean practiceMatch = false;
 
     public TicTacToeMatchState(UUID matchId, UUID playerOneId, String playerOneName, boolean playerOneNpc,
                                UUID playerTwoId, String playerTwoName, boolean playerTwoNpc) {
@@ -59,11 +79,20 @@ public final class TicTacToeMatchState {
     public boolean isPlayerTwoNpc() { return playerTwoNpc; }
     public Set<UUID> getSpectators() { return Set.copyOf(spectators); }
     public int getTurn() { return turn; }
+    public int getMoveCount() { return moveCount; }
     public int getLastCell() { return lastCell; }
+    public int[] getWinningLine() { return Arrays.copyOf(winningLine, winningLine.length); }
+    public String getInitialBoard() { return initialBoard; }
+    public List<Integer> getMoveHistory() { return Collections.unmodifiableList(moveHistory); }
     public GameStatus getStatus() { return status; }
     public GameEndReason getEndReason() { return endReason; }
     public UUID getWinnerId() { return winnerId; }
     public long getRevision() { return revision; }
+    public boolean isCustomSetup() { return customSetup; }
+    public boolean isPracticeMatch() { return practiceMatch; }
+
+    public void setCustomSetup(boolean customSetup) { this.customSetup = customSetup; }
+    public void setPracticeMatch(boolean practiceMatch) { this.practiceMatch = practiceMatch; }
 
     public char cell(int index) {
         return board[index];
@@ -89,6 +118,30 @@ public final class TicTacToeMatchState {
         if (id != null && !isParticipant(id)) spectators.add(id);
     }
 
+    public void removeSpectator(UUID id) {
+        spectators.remove(id);
+    }
+
+    public TicTacToeMatchState copy() {
+        TicTacToeMatchState c = new TicTacToeMatchState(matchId, playerOneId, playerOneName, playerOneNpc,
+                playerTwoId, playerTwoName, playerTwoNpc);
+        System.arraycopy(this.board, 0, c.board, 0, 9);
+        c.moveHistory.addAll(this.moveHistory);
+        c.initialBoard = this.initialBoard;
+        c.turn = this.turn;
+        c.moveCount = this.moveCount;
+        c.lastCell = this.lastCell;
+        c.winningLine = Arrays.copyOf(this.winningLine, this.winningLine.length);
+        c.status = this.status;
+        c.endReason = this.endReason;
+        c.winnerId = this.winnerId;
+        c.revision = this.revision;
+        c.customSetup = this.customSetup;
+        c.practiceMatch = this.practiceMatch;
+        c.spectators.addAll(this.spectators);
+        return c;
+    }
+
     public GameActionResult playCell(UUID actorId, int cell, long expectedRevision) {
         if (status.isTerminal()) {
             return GameActionResult.rejected("game.mcaactivities.already_finished", revision);
@@ -96,7 +149,7 @@ public final class TicTacToeMatchState {
         if (expectedRevision > 0 && expectedRevision != revision) {
             return GameActionResult.rejected("game.mcaactivities.stale_revision", revision);
         }
-        if (!activePlayerId().equals(actorId)) {
+        if (actorId == null || !activePlayerId().equals(actorId)) {
             return GameActionResult.rejected("game.mcaactivities.not_your_turn", revision);
         }
         if (cell < 0 || cell >= 9 || board[cell] != '-') {
@@ -104,16 +157,21 @@ public final class TicTacToeMatchState {
         }
         char mark = turn == 1 ? 'X' : 'O';
         board[cell] = mark;
+        moveHistory.add(cell);
+        moveCount++;
         lastCell = cell;
         revision++;
 
-        if (hasWin(mark)) {
+        int[] line = findWinLine(board, mark);
+        if (line.length == 3) {
+            winningLine = line;
             status = GameStatus.COMPLETED;
             endReason = GameEndReason.THREE_IN_ROW;
             winnerId = actorId;
             return GameActionResult.ok(revision, true, endReason, winnerId);
         }
         if (isFull()) {
+            winningLine = new int[0];
             status = GameStatus.COMPLETED;
             endReason = GameEndReason.BOARD_FULL;
             winnerId = null;
@@ -147,12 +205,13 @@ public final class TicTacToeMatchState {
     }
 
     public TicTacToeMatchState createRematch(UUID newMatchId, boolean swapColors) {
-        if (swapColors) {
-            return new TicTacToeMatchState(newMatchId, playerTwoId, playerTwoName, playerTwoNpc,
-                    playerOneId, playerOneName, playerOneNpc);
-        }
-        return new TicTacToeMatchState(newMatchId, playerOneId, playerOneName, playerOneNpc,
-                playerTwoId, playerTwoName, playerTwoNpc);
+        TicTacToeMatchState next = swapColors
+                ? new TicTacToeMatchState(newMatchId, playerTwoId, playerTwoName, playerTwoNpc,
+                        playerOneId, playerOneName, playerOneNpc)
+                : new TicTacToeMatchState(newMatchId, playerOneId, playerOneName, playerOneNpc,
+                        playerTwoId, playerTwoName, playerTwoNpc);
+        next.setPracticeMatch(this.practiceMatch);
+        return next;
     }
 
     public String toTtcGameString() {
@@ -172,20 +231,91 @@ public final class TicTacToeMatchState {
         return true;
     }
 
+    public static SnapshotValidation validateBoardSnapshot(String raw) {
+        if (!isValidTtcGameString(raw)) {
+            return new SnapshotValidation(false, 0, 0, 1, false, '-', new int[0], "game.mcaactivities.invalid_board");
+        }
+        char[] cells = raw.replace("/", "").toCharArray();
+        int xs = 0;
+        int os = 0;
+        for (char c : cells) {
+            if (c == 'X') xs++;
+            else if (c == 'O') os++;
+        }
+        if (xs < os || xs > os + 1) {
+            return new SnapshotValidation(false, xs, os, 1, false, '-', new int[0], "game.mcaactivities.invalid_turn_parity");
+        }
+        int[] xWin = findWinLine(cells, 'X');
+        int[] oWin = findWinLine(cells, 'O');
+        if (xWin.length == 3 && oWin.length == 3) {
+            return new SnapshotValidation(false, xs, os, 1, true, '-', new int[0], "game.mcaactivities.invalid_both_won");
+        }
+        if (xWin.length == 3 && xs != os + 1) {
+            return new SnapshotValidation(false, xs, os, 2, true, 'X', xWin, "game.mcaactivities.invalid_continued_after_win");
+        }
+        if (oWin.length == 3 && xs != os) {
+            return new SnapshotValidation(false, xs, os, 1, true, 'O', oWin, "game.mcaactivities.invalid_continued_after_win");
+        }
+        int nextTurn = (xs == os) ? 1 : 2;
+        if (xWin.length == 3) {
+            return new SnapshotValidation(true, xs, os, nextTurn, true, 'X', xWin, "");
+        }
+        if (oWin.length == 3) {
+            return new SnapshotValidation(true, xs, os, nextTurn, true, 'O', oWin, "");
+        }
+        boolean full = (xs + os) == 9;
+        return new SnapshotValidation(true, xs, os, nextTurn, full, '-', new int[0], "");
+    }
+
     public void loadFromTtcGameString(String raw) {
-        String clean = (raw == null ? EMPTY_TTC_GAME : raw).replace("/", "");
-        int empty = 0;
+        String safe = isValidTtcGameString(raw) ? raw : EMPTY_TTC_GAME;
+        String clean = safe.replace("/", "");
+        int xs = 0;
+        int os = 0;
         for (int i = 0; i < 9; i++) {
-            char c = i < clean.length() ? clean.charAt(i) : '-';
+            char c = clean.charAt(i);
             if (c != 'X' && c != 'O') c = '-';
             board[i] = c;
-            if (c == '-') empty++;
+            if (c == 'X') xs++;
+            else if (c == 'O') os++;
         }
-        turn = (empty % 2 == 1) ? 1 : 2;
+        this.initialBoard = safe;
+        this.moveHistory.clear();
+        this.moveCount = xs + os;
+        this.turn = (xs == os) ? 1 : 2;
+        int[] xWin = findWinLine(board, 'X');
+        int[] oWin = findWinLine(board, 'O');
+        if (xWin.length == 3) {
+            this.winningLine = xWin;
+        } else if (oWin.length == 3) {
+            this.winningLine = oWin;
+        } else {
+            this.winningLine = new int[0];
+        }
     }
 
     public void restoreMatchProgress(GameStatus status, GameEndReason endReason, UUID winnerId,
                                      int lastCell, long revision) {
+        restoreMatchProgress(status, endReason, winnerId, lastCell, revision, this.initialBoard, List.of());
+    }
+
+    public void restoreMatchProgress(GameStatus status, GameEndReason endReason, UUID winnerId,
+                                     int lastCell, long revision, String savedInitialBoard,
+                                     List<Integer> savedMoveHistory) {
+        if (isValidTtcGameString(savedInitialBoard)) {
+            this.initialBoard = savedInitialBoard;
+        }
+        this.moveHistory.clear();
+        if (savedMoveHistory != null) {
+            for (Integer cell : savedMoveHistory) {
+                if (cell != null && cell >= 0 && cell < 9) {
+                    this.moveHistory.add(cell);
+                }
+            }
+        }
+        int placed = 0;
+        for (char c : board) if (c == 'X' || c == 'O') placed++;
+        this.moveCount = Math.max(placed, this.moveHistory.size());
         this.status = status == null ? GameStatus.ACTIVE : status;
         this.endReason = endReason == null ? GameEndReason.NONE : endReason;
         this.winnerId = winnerId;
@@ -193,13 +323,13 @@ public final class TicTacToeMatchState {
         this.revision = Math.max(1L, revision);
     }
 
-    private boolean hasWin(char mark) {
+    public static int[] findWinLine(char[] b, char mark) {
         for (int[] line : WIN_LINES) {
-            if (board[line[0]] == mark && board[line[1]] == mark && board[line[2]] == mark) {
-                return true;
+            if (b[line[0]] == mark && b[line[1]] == mark && b[line[2]] == mark) {
+                return line;
             }
         }
-        return false;
+        return new int[0];
     }
 
     private boolean isFull() {

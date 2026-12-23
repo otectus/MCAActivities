@@ -1,12 +1,15 @@
 package dev.otectus.mcaactivities.network;
 
 import dev.otectus.mcaactivities.network.packets.C2SActivityControlPacket;
+import dev.otectus.mcaactivities.network.packets.C2SBoardChallengePacket;
 import dev.otectus.mcaactivities.network.packets.C2SChessActionPacket;
 import dev.otectus.mcaactivities.network.packets.C2SDiceActionPacket;
 import dev.otectus.mcaactivities.network.packets.C2SInvitationActionPacket;
 import dev.otectus.mcaactivities.network.packets.C2STtcGameActionPacket;
 import dev.otectus.mcaactivities.network.packets.S2CActivityHudSyncPacket;
+import dev.otectus.mcaactivities.network.packets.S2CBoardReservationSyncPacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenActivitySelectionPacket;
+import dev.otectus.mcaactivities.network.packets.S2COpenBoardChallengePacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenChessScreenPacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenDiceScreenPacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenJournalPacket;
@@ -18,7 +21,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 public final class ActivitiesNetwork {
-    private static final String PROTOCOL = "1";
+    public static final String PROTOCOL = "2";
 
     private ActivitiesNetwork() {}
 
@@ -55,6 +58,16 @@ public final class ActivitiesNetwork {
                 S2CActivityHudSyncPacket.STREAM_CODEC,
                 S2CActivityHudSyncPacket::handle
         );
+        registrar.playToClient(
+                S2COpenBoardChallengePacket.TYPE,
+                S2COpenBoardChallengePacket.STREAM_CODEC,
+                S2COpenBoardChallengePacket::handle
+        );
+        registrar.playToClient(
+                S2CBoardReservationSyncPacket.TYPE,
+                S2CBoardReservationSyncPacket.STREAM_CODEC,
+                S2CBoardReservationSyncPacket::handle
+        );
 
         registrar.playToServer(
                 C2SChessActionPacket.TYPE,
@@ -80,6 +93,11 @@ public final class ActivitiesNetwork {
                 C2SActivityControlPacket.TYPE,
                 C2SActivityControlPacket.STREAM_CODEC,
                 C2SActivityControlPacket::handle
+        );
+        registrar.playToServer(
+                C2SBoardChallengePacket.TYPE,
+                C2SBoardChallengePacket.STREAM_CODEC,
+                C2SBoardChallengePacket::handle
         );
     }
 

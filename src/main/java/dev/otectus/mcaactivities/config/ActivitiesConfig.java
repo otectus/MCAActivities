@@ -51,8 +51,21 @@ public final class ActivitiesConfig {
 
         // Games
         public final ModConfigSpec.EnumValue<ChessDifficulty> defaultChessDifficulty;
+        public final ModConfigSpec.EnumValue<ChessDifficulty> defaultConnectFourDifficulty;
+        public final ModConfigSpec.EnumValue<ChessDifficulty> defaultTicTacToeDifficulty;
+        public final ModConfigSpec.EnumValue<ChessDifficulty> maxGameDifficultyCap;
+        public final ModConfigSpec.BooleanValue allowPlayerDifficultyOverride;
+        public final ModConfigSpec.BooleanValue enableNpcGameProgression;
+        public final ModConfigSpec.BooleanValue worldFirstTabletopMode;
+        public final ModConfigSpec.BooleanValue enableManagedChessClocks;
         public final ModConfigSpec.IntValue chessSearchTimeBudgetMs;
         public final ModConfigSpec.IntValue chessSearchNodeBudget;
+        public final ModConfigSpec.IntValue connectFourSearchTimeBudgetMs;
+        public final ModConfigSpec.IntValue connectFourSearchNodeBudget;
+        public final ModConfigSpec.IntValue gameAiWorkerThreads;
+        public final ModConfigSpec.IntValue gameAiQueueCapacity;
+        public final ModConfigSpec.IntValue recoveryGraceTicks;
+        public final ModConfigSpec.ConfigValue<String> autonomousVenuePolicy;
         public final ModConfigSpec.BooleanValue enableAutonomousNpcGames;
         public final ModConfigSpec.BooleanValue enableDiceGame;
         public final ModConfigSpec.BooleanValue enableSpectators;
@@ -101,9 +114,39 @@ public final class ActivitiesConfig {
             b.pop();
 
             b.push("games");
-            defaultChessDifficulty = b.defineEnum("defaultChessDifficulty", ChessDifficulty.CASUAL);
-            chessSearchTimeBudgetMs = b.defineInRange("chessSearchTimeBudgetMs", 500, 50, 5000);
-            chessSearchNodeBudget = b.defineInRange("chessSearchNodeBudget", 30000, 500, 500000);
+            defaultChessDifficulty = b.comment("Fallback AI difficulty tier for Chess when a villager has no established profile.")
+                    .defineEnum("defaultChessDifficulty", ChessDifficulty.CASUAL);
+            defaultConnectFourDifficulty = b.comment("Fallback AI difficulty tier for Connect Four.")
+                    .defineEnum("defaultConnectFourDifficulty", ChessDifficulty.CASUAL);
+            defaultTicTacToeDifficulty = b.comment("Fallback AI difficulty tier for Tic-Tac-Toe.")
+                    .defineEnum("defaultTicTacToeDifficulty", ChessDifficulty.CASUAL);
+            maxGameDifficultyCap = b.comment("Maximum server-approved AI difficulty cap for all tabletop games.")
+                    .defineEnum("maxGameDifficultyCap", ChessDifficulty.EXPERT);
+            allowPlayerDifficultyOverride = b.comment("Allow players to override a villager's natural difficulty tier up to maxGameDifficultyCap.")
+                    .define("allowPlayerDifficultyOverride", true);
+            enableNpcGameProgression = b.comment("Allow villagers to gain capped per-game experience from completed non-practice matches.")
+                    .define("enableNpcGameProgression", true);
+            worldFirstTabletopMode = b.comment("Keep placed tabletop games world-first instead of forcing a full-screen GUI open on start.")
+                    .define("worldFirstTabletopMode", true);
+            enableManagedChessClocks = b.comment("Allow pairing an adjacent idle chess clock with a managed chess match.")
+                    .define("enableManagedChessClocks", true);
+            chessSearchTimeBudgetMs = b.comment("Maximum wall-clock milliseconds per Chess AI move search.")
+                    .defineInRange("chessSearchTimeBudgetMs", 500, 50, 5000);
+            chessSearchNodeBudget = b.comment("Maximum node evaluations per Chess AI move search.")
+                    .defineInRange("chessSearchNodeBudget", 30000, 500, 500000);
+            connectFourSearchTimeBudgetMs = b.comment("Maximum wall-clock milliseconds per Connect Four AI move search.")
+                    .defineInRange("connectFourSearchTimeBudgetMs", 250, 25, 3000);
+            connectFourSearchNodeBudget = b.comment("Maximum node evaluations per Connect Four AI move search.")
+                    .defineInRange("connectFourSearchNodeBudget", 100000, 1000, 1000000);
+            gameAiWorkerThreads = b.comment("Number of low-priority background threads for Chess and Connect Four AI searches.")
+                    .defineInRange("gameAiWorkerThreads", 2, 1, 8);
+            gameAiQueueCapacity = b.comment("Maximum pending off-thread AI searches before backoff.")
+                    .defineInRange("gameAiQueueCapacity", 16, 4, 128);
+            recoveryGraceTicks = b.comment("Grace ticks to keep a paused tabletop match resumable after chunk unload or disconnect.")
+                    .defineInRange("recoveryGraceTicks", 1200, 100, 24000);
+            autonomousVenuePolicy = b.comment("Venue restriction for autonomous villager-vs-villager tabletop games: DESIGNATED_VENUES, MARKED_ONLY, or ANY_IDLE.")
+                    .define("autonomousVenuePolicy", "DESIGNATED_VENUES",
+                            o -> o instanceof String s && ("DESIGNATED_VENUES".equals(s) || "MARKED_ONLY".equals(s) || "ANY_IDLE".equals(s)));
             enableAutonomousNpcGames = b.define("enableAutonomousNpcGames", true);
             enableDiceGame = b.define("enableDiceGame", true);
             enableSpectators = b.define("enableSpectators", true);

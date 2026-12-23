@@ -5,13 +5,16 @@ import dev.otectus.mcaactivities.client.render.ChessboardBlockEntityRenderer;
 import dev.otectus.mcaactivities.client.render.SeatEntityRenderer;
 import dev.otectus.mcaactivities.client.screen.ActivityJournalScreen;
 import dev.otectus.mcaactivities.client.screen.ActivitySelectionScreen;
+import dev.otectus.mcaactivities.client.screen.BoardChallengeScreen;
 import dev.otectus.mcaactivities.client.screen.ChessScreen;
 import dev.otectus.mcaactivities.client.screen.ConnectFourScreen;
 import dev.otectus.mcaactivities.client.screen.DiceScreen;
 import dev.otectus.mcaactivities.client.screen.TicTacToeScreen;
 import dev.otectus.mcaactivities.config.ActivitiesConfig;
 import dev.otectus.mcaactivities.network.packets.S2CActivityHudSyncPacket;
+import dev.otectus.mcaactivities.network.packets.S2CBoardReservationSyncPacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenActivitySelectionPacket;
+import dev.otectus.mcaactivities.network.packets.S2COpenBoardChallengePacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenChessScreenPacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenDiceScreenPacket;
 import dev.otectus.mcaactivities.network.packets.S2COpenJournalPacket;
@@ -22,14 +25,14 @@ import dev.otectus.mcaactivities.registry.ModSounds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.neoforged.api.distmarker.Dist;
-import net.neoforged.neoforge.client.event.EntityRenderersEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 
 /**
- * MOD-bus client initialization: renderers, keybinds, and packet-to-screen sink wiring.
+ * MOD-bus client initialization: renderers, keybinds, and passive-vs-open screen routing.
  */
 @EventBusSubscriber(modid = McaActivitiesMod.MOD_ID, value = Dist.CLIENT)
 public final class ClientInit {
@@ -43,7 +46,7 @@ public final class ClientInit {
                 Minecraft mc = Minecraft.getInstance();
                 if (mc.screen instanceof ChessScreen cs && cs.matchId().equals(pkt.matchId())) {
                     cs.updateState(pkt);
-                } else {
+                } else if (pkt.openScreen() || pkt.awaitingPromotionChoice()) {
                     mc.setScreen(new ChessScreen(pkt));
                 }
             }
@@ -64,13 +67,13 @@ public final class ClientInit {
                 if ("connect_four".equals(pkt.gameType())) {
                     if (mc.screen instanceof ConnectFourScreen c4 && c4.matchId().equals(pkt.matchId())) {
                         c4.updateState(pkt);
-                    } else {
+                    } else if (pkt.openScreen()) {
                         mc.setScreen(new ConnectFourScreen(pkt));
                     }
                 } else {
                     if (mc.screen instanceof TicTacToeScreen ttt && ttt.matchId().equals(pkt.matchId())) {
                         ttt.updateState(pkt);
-                    } else {
+                    } else if (pkt.openScreen()) {
                         mc.setScreen(new TicTacToeScreen(pkt));
                     }
                 }
@@ -97,6 +100,18 @@ public final class ClientInit {
             public void onHudSync(S2CActivityHudSyncPacket pkt) {
                 // HUD reads ClientPacketHandler.lastHudSync().
             }
+
+            @Override
+            public void onOpenBoardChallenge(S2COpenBoardChallengePacket pkt) {
+                Minecraft mc = Minecraft.getInstance();
+                playUiChime(mc);
+                mc.setScreen(new BoardChallengeScreen(pkt));
+            }
+
+            @Override
+            public void onReservationSync(S2CBoardReservationSyncPacket pkt) {
+                // Stored in ClientPacketHandler for client-side world click gating.
+            }
         }));
     }
 
@@ -104,6 +119,7 @@ public final class ClientInit {
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(Keybinds.OPEN_JOURNAL);
         event.register(Keybinds.QUICK_INVITE);
+        event.register(Keybinds.OPEN_BOARD_VIEW);
     }
 
     @SubscribeEvent

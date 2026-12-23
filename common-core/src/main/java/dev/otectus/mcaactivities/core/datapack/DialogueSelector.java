@@ -1,5 +1,7 @@
 package dev.otectus.mcaactivities.core.datapack;
 
+import dev.otectus.mcaactivities.core.lifecycle.PersonalityNormalizer;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -46,17 +48,22 @@ public final class DialogueSelector {
 
     public Optional<String> pick(String situation, String personality, String relationshipBand,
                                  boolean quietActivity, Random rng) {
-        List<DialogueCandidate> pool = bySituation.get(situation.trim().toLowerCase(Locale.ROOT));
+        String normSituation = situation == null ? "" : situation.trim().toLowerCase(Locale.ROOT);
+        List<DialogueCandidate> pool = bySituation.get(normSituation);
+        if ((pool == null || pool.isEmpty()) && normSituation.startsWith("active_")) {
+            pool = bySituation.get(normSituation.substring("active_".length()));
+        }
         if (pool == null || pool.isEmpty()) {
             return Optional.empty();
         }
-        String normP = personality == null ? "" : personality.trim().toLowerCase(Locale.ROOT);
+        String normP = PersonalityNormalizer.normalize(personality);
         String normRel = relationshipBand == null ? "" : relationshipBand.trim().toLowerCase(Locale.ROOT);
 
         List<DialogueCandidate> matched = new ArrayList<>();
         int totalWeight = 0;
         for (DialogueCandidate c : pool) {
-            if (!c.personalityFilter().isEmpty() && !c.personalityFilter().equalsIgnoreCase(normP)) {
+            String filterP = PersonalityNormalizer.normalize(c.personalityFilter());
+            if (!filterP.isEmpty() && !filterP.equalsIgnoreCase(normP)) {
                 continue;
             }
             if (!c.relationshipBand().isEmpty() && !c.relationshipBand().equalsIgnoreCase(normRel)) {

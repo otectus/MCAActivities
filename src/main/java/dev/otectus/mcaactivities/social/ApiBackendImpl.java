@@ -14,6 +14,7 @@ import net.minecraft.server.MinecraftServer;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
@@ -166,6 +167,11 @@ public final class ApiBackendImpl implements McaActivitiesApi.Backend {
     @Override
     public int activeActivityCount(MinecraftServer server) {
         return server == null ? 0 : activities.activeInstances(server).size();
+    }
+
+    @Override
+    public boolean isEntityInActivity(UUID entityId) {
+        return entityId != null && activities.isEntityInActivity(entityId);
     }
 
     public List<McaActivitiesApi.EligibilityPredicate> eligibilityPredicates() { return eligibilityPredicates; }

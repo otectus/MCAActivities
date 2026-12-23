@@ -2,6 +2,7 @@ package dev.otectus.mcaactivities.client.hud;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.otectus.mcaactivities.client.ClientPacketHandler;
+import dev.otectus.mcaactivities.client.Keybinds;
 import dev.otectus.mcaactivities.client.gui.ActivitiesPalette;
 import dev.otectus.mcaactivities.client.gui.ActivitiesTextures;
 import dev.otectus.mcaactivities.config.ActivitiesConfig;
@@ -41,9 +42,10 @@ public final class ActivityHudOverlay {
                 : sync.locationName() + " • " + Component.translatable("gui.mcaactivities.hud.participants", sync.participantCount()).getString();
 
         boolean hasPrompt = !sync.promptText().isBlank() && !sync.quietActivity();
+        String resolvedPrompt = hasPrompt ? resolvePromptKeyTokens(sync.promptText()) : "";
         int textW = Math.max(font.width(title), font.width(subText));
         if (hasPrompt) {
-            textW = Math.max(textW, font.width(sync.promptText()));
+            textW = Math.max(textW, font.width(resolvedPrompt));
         }
         int boxW = Math.max(138, Math.min(232, textW + 30));
         int boxH = hasPrompt ? 46 : 34;
@@ -61,9 +63,16 @@ public final class ActivityHudOverlay {
                 x0 + 22, y0 + 19, maxTextW, ActivitiesPalette.TEXT_SECONDARY, true);
 
         if (hasPrompt) {
-            ActivitiesTextures.drawFitted(gg, font, Component.literal(sync.promptText()),
+            ActivitiesTextures.drawFitted(gg, font, Component.literal(resolvedPrompt),
                     x0 + 22, y0 + 31, maxTextW, ActivitiesPalette.AMBER_ACCENT, true);
         }
+    }
+
+    private static String resolvePromptKeyTokens(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String quickKey = Keybinds.QUICK_INVITE.getTranslatedKeyMessage().getString();
+        String boardKey = Keybinds.OPEN_BOARD_VIEW.getTranslatedKeyMessage().getString();
+        return raw.replace("{QUICK_KEY}", quickKey).replace("{BOARD_KEY}", boardKey);
     }
 
     private static ActivitiesTextures.Icon iconForActivity(String activityId) {

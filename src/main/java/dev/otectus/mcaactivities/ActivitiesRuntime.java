@@ -94,19 +94,14 @@ public final class ActivitiesRuntime implements
 
     public ActivitiesRuntime() {
         BuiltInActivities.registerDefaults(registry);
-        registry.registerGame(new McaActivitiesApi.TabletopGameDescriptor(
-                ResourceLocation.parse(TabletopGameId.CHESS), "gui.mcaactivities.chess.title", 2, 2, true, true));
-        registry.registerGame(new McaActivitiesApi.TabletopGameDescriptor(
-                ResourceLocation.parse(TabletopGameId.TAVERN_DICE), "gui.mcaactivities.dice.title", 2, 4, true, true));
-        registry.registerGame(new McaActivitiesApi.TabletopGameDescriptor(
-                ResourceLocation.parse(TabletopGameId.CONNECT_FOUR), "gui.mcaactivities.ttc.connect_four", 2, 2, true, true));
-        registry.registerGame(new McaActivitiesApi.TabletopGameDescriptor(
-                ResourceLocation.parse(TabletopGameId.TIC_TAC_TOE), "gui.mcaactivities.ttc.tic_tac_toe", 2, 2, true, true));
         locations.registerBoardBridge(ttcBridge);
 
         this.reloadListener = new ActivitiesDataReloadListener(registry, this::handleDefinitionReloadImpact);
 
+        npcController.setEcosystem(this);
+        preferences.setProfessionDefaultsLookup(reloadListener::professionDefaultsFor);
         activityManager.setHooks(socialConsequences, tabletopGames, this);
+        tabletopGames.setDependencies(registry, invitations, this);
         autonomy.setEcosystem(this);
 
         tabletopGames.setGameEventHook(new TabletopGameManager.GameEventHook() {
@@ -154,6 +149,7 @@ public final class ActivitiesRuntime implements
     public void onServerStarted(MinecraftServer server) {
         this.currentServer = server;
         activityManager.onServerStarted(server);
+        tabletopGames.onServerStarted(server);
     }
 
     public void onServerStopping(MinecraftServer server) {
@@ -219,14 +215,20 @@ public final class ActivitiesRuntime implements
     // --- ServerInteractionRouter.Handler ---
     @Override
     public void onChessboardUse(ServerPlayer player, BlockPos pos) {
-        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(player.serverLevel(), pos, 12.0);
+        ServerLevel level = player.serverLevel();
+        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(level, pos, 12.0).stream()
+                .filter(npc -> isNpcEligibleForActivity(level, npc, player))
+                .toList();
         LivingEntity opponent = nearby.isEmpty() ? null : nearby.get(0);
         tabletopGames.startQuickChessWithPlayer(player, opponent, pos);
     }
 
     @Override
     public void onGameTableUse(ServerPlayer player, BlockPos pos, boolean sneaking) {
-        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(player.serverLevel(), pos, 12.0);
+        ServerLevel level = player.serverLevel();
+        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(level, pos, 12.0).stream()
+                .filter(npc -> isNpcEligibleForActivity(level, npc, player))
+                .toList();
         if (sneaking) {
             LivingEntity opponent = nearby.isEmpty() ? null : nearby.get(0);
             tabletopGames.startQuickTtcWithPlayer(player, opponent, pos, "connect_four");
@@ -238,7 +240,9 @@ public final class ActivitiesRuntime implements
     @Override
     public void onPicnicBlanketUse(ServerPlayer player, BlockPos pos) {
         ServerLevel level = player.serverLevel();
-        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(level, pos, 12.0);
+        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(level, pos, 12.0).stream()
+                .filter(npc -> isNpcEligibleForActivity(level, npc, player))
+                .toList();
         if (nearby.isEmpty()) {
             seating.sitAt(level, player, pos, player.getYRot());
             player.displayClientMessage(Component.translatable("msg.mcaactivities.no_nearby_npc"), true);
@@ -283,8 +287,35 @@ public final class ActivitiesRuntime implements
     }
 
     @Override
+    public void onMarkerRemoved(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return;
+        ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
+        if (data.markers().remove(markerKey(level, pos)) != null) {
+            data.setDirty();
+            locations.invalidateCache();
+        }
+    }
+
+    @Override
+    public void onPicnicBlanketRemoved(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return;
+        String dim = level.dimension().location().toString();
+        for (ActivityInstanceState inst : List.copyOf(activityManager.activeInstances(level.getServer()))) {
+            LocationAnchorSnapshot loc = inst.getLocation();
+            if (loc != null && dim.equals(loc.dimensionId())
+                    && loc.x() == pos.getX() && loc.y() == pos.getY() && loc.z() == pos.getZ()
+                    && "mcaactivities:picnic".equals(inst.getDefinitionId())) {
+                activityManager.interruptActivity(level.getServer(), inst.getInstanceId(), "location_removed");
+            }
+        }
+    }
+
+    @Override
     public void onDiceItemUse(ServerPlayer player, InteractionHand hand, boolean cupVariant) {
-        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(player.serverLevel(), player.blockPosition(), 10.0);
+        ServerLevel level = player.serverLevel();
+        List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(level, player.blockPosition(), 10.0).stream()
+                .filter(npc -> isNpcEligibleForActivity(level, npc, player))
+                .toList();
         tabletopGames.startQuickDiceWithPlayer(player, nearby, null);
     }
 
@@ -318,18 +349,23 @@ public final class ActivitiesRuntime implements
         }
         switch (pkt.action()) {
             case SEND -> activityManager.proposePlayerInvite(
-                    player, pkt.targetNpcId(), pkt.activityId(), pkt.usePlayerLocation(), pkt.extraParticipants());
+                    player, pkt.targetNpcId(), pkt.activityId(), pkt.usePlayerLocation(),
+                    pkt.extraParticipants(), pkt.sidePreference(), pkt.difficultyOverride());
             case ACCEPT -> {
                 if (invitations.acceptInvitation(level, pkt.invitationId(), player.getUUID())) {
                     var inv = ActivitiesSavedData.get(player.server).invitations().get(pkt.invitationId());
                     if (inv != null) {
-                        activityManager.launchFromInvitation(player.server, inv);
+                        if (inv.isImmediate() || level.getGameTime() >= inv.getScheduledTick()) {
+                            activityManager.launchFromInvitation(player.server, inv);
+                        } else {
+                            player.displayClientMessage(Component.translatable("msg.mcaactivities.invite_scheduled"), true);
+                        }
                     }
                 }
             }
             case DECLINE -> invitations.declineInvitation(level, pkt.invitationId(), player.getUUID());
-            case POSTPONE -> invitations.postponeInvitation(level, pkt.invitationId(), pkt.postponeTicks());
-            case CANCEL -> invitations.cancelInvitation(level, pkt.invitationId());
+            case POSTPONE -> invitations.postponeInvitation(level, pkt.invitationId(), player.getUUID(), pkt.postponeTicks());
+            case CANCEL -> invitations.cancelInvitation(level, pkt.invitationId(), player.getUUID());
         }
     }
 
@@ -340,7 +376,9 @@ public final class ActivitiesRuntime implements
             case REQUEST_JOURNAL -> activityManager.openJournalScreenForPlayer(player);
             case OPEN_SELECTION_FOR_NPC -> {
                 Entity ent = player.serverLevel().getEntity(pkt.targetUuid());
-                if (ent instanceof LivingEntity le && McaCompat.isMcaVillager(le)) {
+                if (ent instanceof LivingEntity le && McaCompat.isMcaVillager(le)
+                        && player.distanceToSqr(le) <= 12.0 * 12.0
+                        && isNpcEligibleForActivity(player.serverLevel(), le, player)) {
                     activityManager.openSelectionScreenForNpc(player, le);
                 } else {
                     player.displayClientMessage(Component.translatable("msg.mcaactivities.no_nearby_npc"), true);
@@ -352,7 +390,30 @@ public final class ActivitiesRuntime implements
                     player.displayClientMessage(Component.translatable("msg.mcaactivities.no_nearby_npc"), true);
                 }
             }
+            case OPEN_BOARD_CHALLENGE -> {
+                if (pkt.hasBlockPos()) {
+                    tabletopGames.openBoardChallengeScreen(player, pkt.blockPos());
+                }
+            }
+            case SPECTATE_BOARD -> {
+                if (pkt.hasBlockPos()) {
+                    tabletopGames.handleClientSpectateBoard(player, pkt.blockPos());
+                }
+            }
+            case INSPECT_CLOCK -> {
+                if (pkt.hasBlockPos()) {
+                    tabletopGames.handleClientInspectClock(player, pkt.blockPos());
+                }
+            }
+            case OPEN_ACTIVE_BOARD_SCREEN, QUICK_REMATCH, QUICK_RESIGN,
+                    QUICK_DRAW_OFFER, QUICK_DRAW_CLAIM, CONTINUE_UNTIMED_CLOCK ->
+                    tabletopGames.handleQuickControl(player, pkt.targetUuid(), pkt.action());
         }
+    }
+
+    @Override
+    public void handleBoardChallenge(ServerPlayer player, dev.otectus.mcaactivities.network.packets.C2SBoardChallengePacket pkt) {
+        tabletopGames.handleBoardChallenge(player, pkt);
     }
 
     // --- ActivityServices.EcosystemView ---
@@ -430,5 +491,31 @@ public final class ActivitiesRuntime implements
     @Override
     public boolean isQuestIntegrationActive() {
         return compatHub.isQuestIntegrationActive();
+    }
+
+    @Override
+    public boolean maySocialize(LivingEntity npc, ServerPlayer player) {
+        return compatHub.maySocialize(npc, player);
+    }
+
+    @Override
+    public boolean isNpcEligibleForActivity(ServerLevel level, LivingEntity npc, ServerPlayer player) {
+        if (level == null || npc == null || !npc.isAlive() || npc.isRemoved() || npc.isSleeping() || npc.hurtTime > 0) {
+            return false;
+        }
+        if (!McaCompat.isMcaVillager(npc) || McaCompat.isHostileMobCompatProxy(npc)) {
+            return false;
+        }
+        if (activityManager.isEntityInActivity(npc.getUUID())) {
+            return false;
+        }
+        if (McaCompat.isPanickingOrGrieving(npc) || McaCompat.hasChoreOrFollowOrStay(npc)
+                || ActivityNpcController.isPreemptedByHigherPriorityLease(npc)) {
+            return false;
+        }
+        if (isInDangerOrRestrained(level, npc.getUUID()) || isBusyInExternalSystem(level, npc)) {
+            return false;
+        }
+        return maySocialize(npc, player);
     }
 }

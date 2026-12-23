@@ -2,7 +2,9 @@ package dev.otectus.mcaactivities.invitation;
 
 import dev.otectus.mcaactivities.activity.ActivityRegistryImpl;
 import dev.otectus.mcaactivities.activity.ActivityServices;
+import dev.otectus.mcaactivities.ai.ActivityNpcController;
 import dev.otectus.mcaactivities.api.McaActivitiesApi;
+import dev.otectus.mcaactivities.compat.CanonicalActorIds;
 import dev.otectus.mcaactivities.compat.mca.McaCompat;
 import dev.otectus.mcaactivities.config.ActivitiesConfig;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityDefinitionSpec;
@@ -91,9 +93,9 @@ public final class InvitationManager {
         long tick = level.getGameTime();
         NpcPreferenceProfile profile = preferences.getOrCreate(level, npc);
         String age = McaCompat.getAgeGroup(npc);
-        int hearts = McaCompat.getHearts(npc, player);
-        boolean family = McaCompat.areFamily(level, npc.getUUID(), player.getUUID());
-        boolean romantic = McaCompat.isRomanticOrSpouse(npc, player);
+        int hearts = player == null ? 0 : McaCompat.getHearts(npc, player);
+        boolean family = player != null && McaCompat.areFamily(level, npc.getUUID(), player.getUUID());
+        boolean romantic = player != null && McaCompat.isRomanticOrSpouse(npc, player);
         boolean danger = npc.hurtTime > 0
                 || McaCompat.isPanickingOrGrieving(npc)
                 || !level.getEntitiesOfClass(Monster.class, new AABB(npc.blockPosition()).inflate(8.0)).isEmpty()
@@ -103,18 +105,24 @@ public final class InvitationManager {
                 || (ecosystem != null && ecosystem.isBusyInExternalSystem(level, npc));
         boolean inConv = McaCompat.isInteractingWithAnyPlayer(npc)
                 || (ecosystem != null && ecosystem.isInActiveConversation(npc.getUUID()));
+        boolean restrainedOrHostile = McaCompat.isHostileMobCompatProxy(npc)
+                || ActivityNpcController.isPreemptedByHigherPriorityLease(npc)
+                || (ecosystem != null && !ecosystem.maySocialize(npc, player));
 
-        boolean hasEquip = hasRequiredEquipment(npc, player, spec);
+        boolean hasEquip = player == null || hasRequiredEquipment(npc, player, spec);
         boolean sheltered = !level.canSeeSky(npc.blockPosition().above());
         boolean weatherOk = spec.weatherRequirement().matches(level.isRaining(), level.isThundering(), sheltered);
 
         ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
-        String pairKey = pairKey(npc.getUUID(), player.getUUID()) + ":" + spec.id();
-        boolean cooldown = data.pairCooldowns().getOrDefault(pairKey, 0L) > tick;
+        UUID canonicalNpcId = CanonicalActorIds.of(npc);
+        boolean cooldown = player != null
+                && (data.pairCooldowns().getOrDefault(pairKey(canonicalNpcId, player.getUUID()) + ":" + spec.id(), 0L) > tick
+                || (!canonicalNpcId.equals(npc.getUUID())
+                && data.pairCooldowns().getOrDefault(pairKey(npc.getUUID(), player.getUUID()) + ":" + spec.id(), 0L) > tick));
 
         return new InvitationEvaluator.EvaluationContext(
                 age, hearts, family, romantic, danger, working, sleeping,
-                npcAlreadyActive, inConv, McaCompat.isHostileMobCompatProxy(npc),
+                npcAlreadyActive, inConv, restrainedOrHostile,
                 hasEquip, hasLocation, weatherOk, cooldown, dayTime, profile);
     }
 
@@ -161,7 +169,9 @@ public final class InvitationManager {
     public boolean acceptInvitation(ServerLevel level, UUID invitationId, UUID responderId) {
         ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
         InvitationRecord inv = data.invitations().get(invitationId);
-        if (inv == null || !inv.getState().isOpen()) return false;
+        if (inv == null || !inv.getState().isOpen() || responderId == null || !inv.getInvitedIds().contains(responderId)) {
+            return false;
+        }
         inv.getAcceptedIds().add(responderId);
         inv.setState(InvitationState.ACCEPTED);
         data.setDirty();
@@ -172,7 +182,9 @@ public final class InvitationManager {
     public boolean declineInvitation(ServerLevel level, UUID invitationId, UUID responderId) {
         ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
         InvitationRecord inv = data.invitations().get(invitationId);
-        if (inv == null || !inv.getState().isOpen()) return false;
+        if (inv == null || !inv.getState().isOpen() || responderId == null || !inv.getInvitedIds().contains(responderId)) {
+            return false;
+        }
         inv.getDeclinedIds().add(responderId);
         inv.setState(InvitationState.DECLINED);
         data.setDirty();
@@ -182,11 +194,18 @@ public final class InvitationManager {
     }
 
     public boolean postponeInvitation(ServerLevel level, UUID invitationId, long extraDelayTicks) {
+        return postponeInvitation(level, invitationId, null, extraDelayTicks);
+    }
+
+    public boolean postponeInvitation(ServerLevel level, UUID invitationId, UUID actorId, long extraDelayTicks) {
         ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
         InvitationRecord inv = data.invitations().get(invitationId);
         if (inv == null || !inv.getState().isOpen()) return false;
+        if (actorId != null && !inv.getSenderId().equals(actorId) && !inv.getInvitedIds().contains(actorId)) {
+            return false;
+        }
         long now = level.getGameTime();
-        long delay = Math.max(600L, Math.min(24000L, extraDelayTicks));
+        long delay = Math.max(200L, Math.min(24000L, extraDelayTicks));
         inv.setScheduledTick(now + delay);
         inv.setExpiresTick(now + delay + 12000L);
         inv.setImmediate(false);
@@ -197,9 +216,16 @@ public final class InvitationManager {
     }
 
     public boolean cancelInvitation(ServerLevel level, UUID invitationId) {
+        return cancelInvitation(level, invitationId, null);
+    }
+
+    public boolean cancelInvitation(ServerLevel level, UUID invitationId, UUID actorId) {
         ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
         InvitationRecord inv = data.invitations().get(invitationId);
         if (inv == null) return false;
+        if (actorId != null && !inv.getSenderId().equals(actorId) && !inv.getInvitedIds().contains(actorId)) {
+            return false;
+        }
         inv.setState(InvitationState.CANCELED);
         data.setDirty();
         return true;
@@ -227,6 +253,14 @@ public final class InvitationManager {
             List<LivingEntity> nearby = McaCompat.getNearbyVillageResidents(level, player.blockPosition(), 28.0);
             for (LivingEntity npc : nearby) {
                 if (isEntityBusyInActivity.test(npc.getUUID())) continue;
+                if (!npc.isAlive() || npc.isSleeping() || npc.hurtTime > 0) continue;
+                if (McaCompat.isPanickingOrGrieving(npc) || McaCompat.hasChoreOrFollowOrStay(npc)
+                        || McaCompat.isInteractingWithAnyPlayer(npc)
+                        || ActivityNpcController.isPreemptedByHigherPriorityLease(npc)) continue;
+                if (ecosystem != null && (ecosystem.isInDangerOrRestrained(level, npc.getUUID())
+                        || ecosystem.isBusyInExternalSystem(level, npc)
+                        || ecosystem.isInActiveConversation(npc.getUUID())
+                        || !ecosystem.maySocialize(npc, player))) continue;
                 if (data.npcInviteCooldowns().getOrDefault(npc.getUUID(), 0L) > now) continue;
                 int hearts = McaCompat.getHearts(npc, player);
                 if (hearts < 15 && !McaCompat.areFamily(level, npc.getUUID(), player.getUUID())) continue;
@@ -311,9 +345,12 @@ public final class InvitationManager {
                 TagKey<Item> tag = TagKey.create(Registries.ITEM, ResourceLocation.parse(tagStr));
                 boolean playerHas = player != null && (player.getMainHandItem().is(tag) || player.getOffhandItem().is(tag)
                         || player.getInventory().items.stream().anyMatch(s -> !s.isEmpty() && (s.is(tag) || s.has(net.minecraft.core.component.DataComponents.FOOD))));
-                if (playerHas) return true;
-                // Informal tavern/dining or NPC host can still gather without requiring player to hold food upfront
-                return true;
+                if (playerHas) {
+                    continue;
+                }
+                // Informal tavern/dining or NPC host can still gather without requiring player to hold food upfront,
+                // while continuing to enforce any remaining required equipment tags (MA-022).
+                continue;
             }
             if (tagStr.endsWith("fishing_equipment")) {
                 TagKey<Item> tag = TagKey.create(Registries.ITEM, ResourceLocation.parse(tagStr));
@@ -322,6 +359,16 @@ public final class InvitationManager {
                         || player.getInventory().items.stream().anyMatch(s -> !s.isEmpty() && s.is(tag)));
                 boolean npcRod = npc != null && npc.getMainHandItem().is(tag);
                 if (!playerRod && !npcRod) return false;
+            } else {
+                ResourceLocation rl = ResourceLocation.tryParse(tagStr);
+                if (rl != null) {
+                    TagKey<Item> tag = TagKey.create(Registries.ITEM, rl);
+                    boolean playerHas = player != null && (player.getMainHandItem().is(tag)
+                            || player.getOffhandItem().is(tag)
+                            || player.getInventory().items.stream().anyMatch(s -> !s.isEmpty() && s.is(tag)));
+                    boolean npcHas = npc != null && npc.getMainHandItem().is(tag);
+                    if (!playerHas && !npcHas) return false;
+                }
             }
         }
         return true;
@@ -348,8 +395,8 @@ public final class InvitationManager {
                     && inv.getScheduledTick() - now <= 200L) {
                 inv.setReminderSent(true);
                 for (UUID target : inv.getInvitedIds()) {
-                    Entity e = level.getEntity(target);
-                    if (e instanceof ServerPlayer sp) {
+                    ServerPlayer sp = level.getServer().getPlayerList().getPlayer(target);
+                    if (sp != null) {
                         registry.get(inv.getActivityId()).ifPresent(spec ->
                                 sp.sendSystemMessage(Component.translatable("msg.mcaactivities.invite_received",
                                         inv.getSenderName(), Component.translatable(spec.titleKey()),

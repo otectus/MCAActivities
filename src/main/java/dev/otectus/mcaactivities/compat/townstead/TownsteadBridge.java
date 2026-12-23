@@ -175,11 +175,11 @@ public final class TownsteadBridge {
         return out;
     }
 
-    private static String mapBuildingType(String type, String family) {
+    public static String mapBuildingType(String type, String family) {
         String s = ((type == null ? "" : type) + " " + (family == null ? "" : family)).toLowerCase(Locale.ROOT);
         if (s.contains("tavern") || s.contains("inn") || s.contains("pub")) return "tavern";
         if (s.contains("garden") || s.contains("greenhouse") || s.contains("park")) return "garden";
-        if (s.contains("dining") || s.contains("kitchen") || s.contains("bakery") || s.contains("hall")) return "dining";
+        if (s.contains("dining") || s.contains("kitchen") || s.contains("bakery") || s.contains("hall")) return "dining_area";
         if (s.contains("library") || s.contains("study")) return "library";
         if (s.contains("smithy") || s.contains("workshop") || s.contains("forge")) return "workshop";
         if (s.contains("square") || s.contains("plaza") || s.contains("bell")) return "village_square";

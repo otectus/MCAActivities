@@ -23,18 +23,19 @@ Machine-generated map of this mod. Read this first when picking the project up.
 ```
 dev.otectus.mcaactivities                            3 files
 dev.otectus.mcaactivities.activity                   4 files
-dev.otectus.mcaactivities.ai                         2 files
+dev.otectus.mcaactivities.ai                         3 files
 dev.otectus.mcaactivities.api                        3 files
 dev.otectus.mcaactivities.api.event                  2 files
 dev.otectus.mcaactivities.autonomy                   1 file
 dev.otectus.mcaactivities.block                      5 files
 dev.otectus.mcaactivities.block.entity               3 files
 dev.otectus.mcaactivities.client                     4 files
+dev.otectus.mcaactivities.client.gui                 5 files
 dev.otectus.mcaactivities.client.hud                 1 file
 dev.otectus.mcaactivities.client.render              2 files
-dev.otectus.mcaactivities.client.screen              6 files
+dev.otectus.mcaactivities.client.screen              7 files
 dev.otectus.mcaactivities.command                    1 file
-dev.otectus.mcaactivities.compat                     2 files
+dev.otectus.mcaactivities.compat                     3 files
 dev.otectus.mcaactivities.compat.conversations       1 file
 dev.otectus.mcaactivities.compat.crime               1 file
 dev.otectus.mcaactivities.compat.kingdoms            1 file
@@ -42,17 +43,17 @@ dev.otectus.mcaactivities.compat.mca                 3 files
 dev.otectus.mcaactivities.compat.quests              1 file
 dev.otectus.mcaactivities.compat.reputation          1 file
 dev.otectus.mcaactivities.compat.runecraft           1 file
-dev.otectus.mcaactivities.compat.tabletopcraft       2 files
+dev.otectus.mcaactivities.compat.tabletopcraft       3 files
 dev.otectus.mcaactivities.compat.townstead           1 file
 dev.otectus.mcaactivities.config                     1 file
 dev.otectus.mcaactivities.datapack                   1 file
 dev.otectus.mcaactivities.entity                     1 file
-dev.otectus.mcaactivities.game                       2 files
+dev.otectus.mcaactivities.game                       4 files
 dev.otectus.mcaactivities.invitation                 1 file
 dev.otectus.mcaactivities.item                       3 files
 dev.otectus.mcaactivities.location                   2 files
 dev.otectus.mcaactivities.network                    2 files
-dev.otectus.mcaactivities.network.packets            11 files
+dev.otectus.mcaactivities.network.packets            14 files
 dev.otectus.mcaactivities.persistence                1 file
 dev.otectus.mcaactivities.preference                 1 file
 dev.otectus.mcaactivities.registry                   6 files
@@ -127,6 +128,8 @@ Also: `sounds.json` present.
 Run `check_mod.py` for a full consistency check (missing models, lang keys, textures).
 
 <!-- MODMAP:AUTO:END — everything below is hand-maintained and preserved -->
+
+
 
 ## Current focus
 

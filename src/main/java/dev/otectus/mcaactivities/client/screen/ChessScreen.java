@@ -35,6 +35,8 @@ public final class ChessScreen extends Screen {
             ResourceLocation.fromNamespaceAndPath(McaActivitiesMod.MOD_ID, "textures/gui/chess_pieces.png");
     private static final int SQ_SIZE = 22;
     private static final int BOARD_PX = SQ_SIZE * 8;
+    private static final int PANEL_W = 342;
+    private static final int PANEL_H = 228;
 
     private S2COpenChessScreenPacket state;
     private ChessPosition position;
@@ -54,6 +56,10 @@ public final class ChessScreen extends Screen {
         super(Component.translatable("gui.mcaactivities.chess.title"));
         this.state = initial;
         this.position = safePos(initial.fen());
+        if (initial.awaitingPromotionChoice() && initial.promoFrom() >= 0 && initial.promoTo() >= 0) {
+            this.pendingPromoFrom = initial.promoFrom();
+            this.pendingPromoTo = initial.promoTo();
+        }
     }
 
     public UUID matchId() {
@@ -64,8 +70,8 @@ public final class ChessScreen extends Screen {
         this.state = next;
         this.position = safePos(next.fen());
         this.selectedSq = -1;
-        this.pendingPromoFrom = -1;
-        this.pendingPromoTo = -1;
+        this.pendingPromoFrom = next.awaitingPromotionChoice() ? next.promoFrom() : -1;
+        this.pendingPromoTo = next.awaitingPromotionChoice() ? next.promoTo() : -1;
         this.legalTargets.clear();
         this.promoTargets.clear();
         rebuildButtons();
@@ -84,10 +90,8 @@ public final class ChessScreen extends Screen {
 
     private void rebuildButtons() {
         clearWidgets();
-        int panelW = 336;
-        int panelH = 228;
-        int x0 = (this.width - panelW) / 2;
-        int y0 = (this.height - panelH) / 2;
+        int x0 = (this.width - PANEL_W) / 2;
+        int y0 = (this.height - PANEL_H) / 2;
         int sideX = x0 + 206;
 
         boolean terminal = !GameStatus.ACTIVE.name().equals(state.status());
@@ -108,6 +112,13 @@ public final class ChessScreen extends Screen {
                             sendMove(f, t, ch);
                         }));
             }
+        }
+
+        if (state.clockMissing() && !terminal && !spectator) {
+            addRenderableWidget(ActivitiesButton.plain(
+                    sideX, y0 + 128, 122, 18,
+                    Component.translatable("gui.mcaactivities.chess.continue_untimed"),
+                    b -> sendAction(C2SChessActionPacket.Action.CONTINUE_UNTIMED)));
         }
 
         Component drawLabel = state.opponentOfferedDraw()
@@ -168,10 +179,8 @@ public final class ChessScreen extends Screen {
     }
 
     private int[] boardOrigin() {
-        int panelW = 336;
-        int panelH = 228;
-        int x0 = (this.width - panelW) / 2;
-        int y0 = (this.height - panelH) / 2;
+        int x0 = (this.width - PANEL_W) / 2;
+        int y0 = (this.height - PANEL_H) / 2;
         return new int[]{x0 + 18, y0 + 30};
     }
 
@@ -286,21 +295,18 @@ public final class ChessScreen extends Screen {
         }
     }
 
-    // The themed panel already draws its own backdrop before rendering widgets.
     @Override
     public void renderBackground(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {}
 
     @Override
     public void render(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
         ActivitiesTextures.drawBackdropDim(gg, this.width, this.height);
-        int panelW = 342;
-        int panelH = 228;
-        int x0 = (this.width - panelW) / 2;
-        int y0 = (this.height - panelH) / 2;
+        int x0 = (this.width - PANEL_W) / 2;
+        int y0 = (this.height - PANEL_H) / 2;
 
-        ActivitiesTextures.drawPanelFrame(gg, x0, y0, panelW, panelH);
-        ActivitiesTextures.drawTitleBanner(gg, this.font, x0 + panelW / 2, y0 - 11,
-                panelW - 28, this.title, ActivitiesTextures.Icon.CHESS);
+        ActivitiesTextures.drawPanelFrame(gg, x0, y0, PANEL_W, PANEL_H);
+        ActivitiesTextures.drawTitleBanner(gg, this.font, x0 + PANEL_W / 2, y0 - 11,
+                PANEL_W - 28, this.title, ActivitiesTextures.Icon.CHESS);
 
         int[] orig = boardOrigin();
         int bx = orig[0];
@@ -372,26 +378,35 @@ public final class ChessScreen extends Screen {
             gg.drawString(this.font, String.valueOf(rankCh), bx - 9, by + i * SQ_SIZE + 7, 0xFFCCB896, false);
         }
 
-        // Sidebar: players, status, and SAN move history
+        // Sidebar: players, paired clock, difficulty/practice badge, status, and SAN move history
         int sideX = x0 + 206;
-        ActivitiesTextures.drawFitted(gg, this.font, Component.translatable("gui.mcaactivities.chess.black", state.blackName()),
-                sideX, y0 + 24, 124, ActivitiesPalette.TEXT_SECONDARY, true);
-        ActivitiesTextures.drawFitted(gg, this.font, Component.translatable("gui.mcaactivities.chess.white", state.whiteName()),
-                sideX, y0 + 36, 124, ActivitiesPalette.TEXT_PRIMARY, true);
+        String bClock = state.clockPaired() ? " [" + fmtClock(state.blackClockMs()) + "]" : "";
+        String wClock = state.clockPaired() ? " [" + fmtClock(state.whiteClockMs()) + "]" : "";
+        ActivitiesTextures.drawFitted(gg, this.font, Component.translatable("gui.mcaactivities.chess.black", state.blackName() + bClock),
+                sideX, y0 + 22, 124, ActivitiesPalette.TEXT_SECONDARY, true);
+        ActivitiesTextures.drawFitted(gg, this.font, Component.translatable("gui.mcaactivities.chess.white", state.whiteName() + wClock),
+                sideX, y0 + 34, 124, ActivitiesPalette.TEXT_PRIMARY, true);
 
         String turnName = position.sideToMove() == PieceColor.WHITE ? state.whiteName() : state.blackName();
-        ActivitiesTextures.drawFitted(gg, this.font, Component.translatable("gui.mcaactivities.chess.turn", turnName),
-                sideX, y0 + 50, 124, isMyTurn() ? ActivitiesPalette.POSITIVE_GREEN : ActivitiesPalette.AMBER_ACCENT, true);
+        String badge = state.practiceMatch()
+                ? " " + Component.translatable("gui.mcaactivities.chess.practice_badge").getString()
+                : (!state.difficultyLabel().isBlank() ? " [" + state.difficultyLabel() + "]" : "");
+        ActivitiesTextures.drawFitted(gg, this.font, Component.literal(
+                        Component.translatable("gui.mcaactivities.chess.turn", turnName).getString() + badge),
+                sideX, y0 + 47, 124, isMyTurn() ? ActivitiesPalette.POSITIVE_GREEN : ActivitiesPalette.AMBER_ACCENT, true);
 
-        if (checkedKingSq >= 0) {
+        if (state.clockMissing()) {
+            ActivitiesTextures.drawFitted(gg, this.font, Component.translatable("gui.mcaactivities.chess.clock_missing"),
+                    sideX, y0 + 59, 124, ActivitiesPalette.ALERT_RED, true);
+        } else if (checkedKingSq >= 0) {
             gg.drawString(this.font, Component.translatable("gui.mcaactivities.chess.check"),
-                    sideX, y0 + 62, ActivitiesPalette.ALERT_RED, true);
+                    sideX, y0 + 59, ActivitiesPalette.ALERT_RED, true);
         } else if (!GameStatus.ACTIVE.name().equals(state.status())) {
             Component outcome = state.winnerName().isBlank()
                     ? Component.literal(state.endReason())
                     : Component.translatable("gui.mcaactivities.chess.winner", state.winnerName());
             ActivitiesTextures.drawFitted(gg, this.font, outcome,
-                    sideX, y0 + 62, 124, ActivitiesPalette.POSITIVE_GREEN, true);
+                    sideX, y0 + 59, 124, ActivitiesPalette.POSITIVE_GREEN, true);
         }
 
         // SAN Move history box
@@ -419,6 +434,11 @@ public final class ChessScreen extends Screen {
         }
 
         super.render(gg, mouseX, mouseY, partialTick);
+    }
+
+    private static String fmtClock(long ms) {
+        long sec = Math.max(0L, (ms + 999L) / 1000L);
+        return String.format("%d:%02d", sec / 60L, sec % 60L);
     }
 
     private static ChessPosition safePos(String fen) {

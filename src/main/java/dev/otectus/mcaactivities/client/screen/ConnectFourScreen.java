@@ -98,7 +98,6 @@ public final class ConnectFourScreen extends Screen {
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
-    // The themed panel already draws its own backdrop before rendering widgets.
     @Override
     public void renderBackground(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {}
 
@@ -149,6 +148,11 @@ public final class ConnectFourScreen extends Screen {
                         ? ActivitiesTextures.Icon.TOKEN_GOLD
                         : (ch == 'i' ? ActivitiesTextures.Icon.TOKEN_CRIMSON : ActivitiesTextures.Icon.TOKEN_EMPTY);
                 ActivitiesTextures.drawIcon(gg, tokenIcon, cx, cy, 19);
+                int cellCode = c * 6 + r;
+                if (isWinningCell(cellCode)) {
+                    RenderSystem.disableBlend();
+                    gg.renderOutline(cx - 1, cy - 1, 21, 21, ActivitiesPalette.GOLD_HIGHLIGHT);
+                }
                 if (cb && ch != '-') {
                     RenderSystem.disableBlend();
                     gg.drawString(this.font, ch == 'g' ? "G" : "C",
@@ -160,6 +164,15 @@ public final class ConnectFourScreen extends Screen {
         RenderSystem.disableBlend();
 
         super.render(gg, mouseX, mouseY, partialTick);
+    }
+
+    private boolean isWinningCell(int code) {
+        int[] win = state.winningCells();
+        if (win == null) return false;
+        for (int w : win) {
+            if (w == code) return true;
+        }
+        return false;
     }
 
     private static String[] parseColumns(String raw) {
