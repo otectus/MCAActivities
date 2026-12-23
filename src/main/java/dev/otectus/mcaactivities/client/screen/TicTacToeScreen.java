@@ -152,6 +152,15 @@ public final class TicTacToeScreen extends Screen {
         super.render(gg, mouseX, mouseY, partialTick);
     }
 
+    private boolean isWinningCell(int idx) {
+        int[] win = state.winningCells();
+        if (win == null) return false;
+        for (int w : win) {
+            if (w == idx) return true;
+        }
+        return false;
+    }
+
     private static char[] parseCells(String raw) {
         char[] out = {'-', '-', '-', '-', '-', '-', '-', '-', '-'};
         if (raw == null) return out;
@@ -177,7 +186,9 @@ public final class TicTacToeScreen extends Screen {
         protected void renderWidget(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
             boolean hoveredOrKey = (this.active && isHoveredOrFocused()) || TicTacToeScreen.this.cursor == this.cellIndex;
             ActivitiesTextures.drawTileCell(gg, getX(), getY(), getWidth(), getHeight(), hoveredOrKey && this.active);
-            if (TicTacToeScreen.this.cursor == this.cellIndex) {
+            if (TicTacToeScreen.this.isWinningCell(this.cellIndex)) {
+                gg.renderOutline(getX(), getY(), getWidth(), getHeight(), ActivitiesPalette.GOLD_HIGHLIGHT);
+            } else if (TicTacToeScreen.this.cursor == this.cellIndex) {
                 gg.renderOutline(getX() + 1, getY() + 1, getWidth() - 2, getHeight() - 2,
                         ActivitiesPalette.GOLD_HIGHLIGHT);
             }

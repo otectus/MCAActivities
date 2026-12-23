@@ -23,6 +23,22 @@ import java.util.UUID;
 public final class ActivityServices {
     private ActivityServices() {}
 
+    /**
+     * Authoritative configuration for launching a tabletop match from an activity or board challenge.
+     */
+    public record TabletopMatchLaunchOptions(
+            String sidePreference,
+            String difficultyOverride,
+            boolean useExistingBoardPosition,
+            boolean resetBoardBeforeStart,
+            boolean practiceMatch,
+            boolean pairClock,
+            BlockPos clockPos
+    ) {
+        public static final TabletopMatchLaunchOptions DEFAULT =
+                new TabletopMatchLaunchOptions("FIRST", "", false, true, false, false, null);
+    }
+
     public interface ConsequenceSink {
         void onActivityProposed(ServerLevel level, UUID instanceId, String activityId, UUID proposerId);
         void onInvitationIssued(ServerLevel level, InvitationRecord inv);
@@ -40,8 +56,20 @@ public final class ActivityServices {
     public interface GameStarter {
         Optional<UUID> startMatchForActivity(ServerLevel level, ActivityDefinitionSpec spec,
                                              ActivityInstanceState instance, BlockPos boardPos);
+
+        default Optional<UUID> startMatchForActivity(ServerLevel level, ActivityDefinitionSpec spec,
+                                                     ActivityInstanceState instance, BlockPos boardPos,
+                                                     TabletopMatchLaunchOptions options) {
+            return startMatchForActivity(level, spec, instance, boardPos);
+        }
+
         void onBoardBrokenOrRemoved(ServerLevel level, BlockPos pos, UUID matchId);
+
         void abandonMatchForActivity(ServerLevel level, UUID matchId, String reason);
+
+        default void onChunkUnloaded(ServerLevel level, int chunkX, int chunkZ) {}
+
+        default void onActivityAssembled(ServerLevel level, UUID matchId) {}
     }
 
     public interface EcosystemView {

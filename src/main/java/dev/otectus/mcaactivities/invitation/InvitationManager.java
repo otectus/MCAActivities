@@ -91,9 +91,9 @@ public final class InvitationManager {
         long tick = level.getGameTime();
         NpcPreferenceProfile profile = preferences.getOrCreate(level, npc);
         String age = McaCompat.getAgeGroup(npc);
-        int hearts = McaCompat.getHearts(npc, player);
-        boolean family = McaCompat.areFamily(level, npc.getUUID(), player.getUUID());
-        boolean romantic = McaCompat.isRomanticOrSpouse(npc, player);
+        int hearts = player == null ? 0 : McaCompat.getHearts(npc, player);
+        boolean family = player != null && McaCompat.areFamily(level, npc.getUUID(), player.getUUID());
+        boolean romantic = player != null && McaCompat.isRomanticOrSpouse(npc, player);
         boolean danger = npc.hurtTime > 0
                 || McaCompat.isPanickingOrGrieving(npc)
                 || !level.getEntitiesOfClass(Monster.class, new AABB(npc.blockPosition()).inflate(8.0)).isEmpty()
@@ -104,13 +104,13 @@ public final class InvitationManager {
         boolean inConv = McaCompat.isInteractingWithAnyPlayer(npc)
                 || (ecosystem != null && ecosystem.isInActiveConversation(npc.getUUID()));
 
-        boolean hasEquip = hasRequiredEquipment(npc, player, spec);
+        boolean hasEquip = player == null || hasRequiredEquipment(npc, player, spec);
         boolean sheltered = !level.canSeeSky(npc.blockPosition().above());
         boolean weatherOk = spec.weatherRequirement().matches(level.isRaining(), level.isThundering(), sheltered);
 
         ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
-        String pairKey = pairKey(npc.getUUID(), player.getUUID()) + ":" + spec.id();
-        boolean cooldown = data.pairCooldowns().getOrDefault(pairKey, 0L) > tick;
+        boolean cooldown = player != null
+                && data.pairCooldowns().getOrDefault(pairKey(npc.getUUID(), player.getUUID()) + ":" + spec.id(), 0L) > tick;
 
         return new InvitationEvaluator.EvaluationContext(
                 age, hearts, family, romantic, danger, working, sleeping,

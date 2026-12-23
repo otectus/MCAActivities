@@ -7,6 +7,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -76,9 +77,16 @@ public final class McaCompat {
         if (!isMcaVillager(villager)) return "adult";
         try {
             Object age = McaHandles.GET_AGE_STATE.invoke(villager);
-            return age == null ? "adult" : age.toString().toLowerCase();
+            if (age == null) {
+                return (villager instanceof AgeableMob am && am.isBaby()) ? "child" : "adult";
+            }
+            String norm = age.toString().toLowerCase();
+            if ("unassigned".equals(norm)) {
+                return (villager instanceof AgeableMob am && am.isBaby()) ? "child" : "adult";
+            }
+            return norm;
         } catch (Throwable t) {
-            return "adult";
+            return (villager instanceof AgeableMob am && am.isBaby()) ? "child" : "adult";
         }
     }
 

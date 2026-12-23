@@ -1,0 +1,22 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "dev.otectus.mcaactivities.compat.tabletopcraft.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "mcaactivities.refmap.json",
+  "plugin": "dev.otectus.mcaactivities.compat.tabletopcraft.mixin.TtcMixinPlugin",
+  "mixins": [
+    "TtcChessInteractionMixin",
+    "TtcChessPromotionMixin",
+    "TtcNewChessGameMixin",
+    "TtcLoadFenMixin",
+    "TtcConnectFourInteractionMixin",
+    "TtcAdjustTimerMixin",
+    "TtcPauseTimerMixin",
+    "TtcResetTimerMixin",
+    "TtcChessTimerTickMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

@@ -32,7 +32,7 @@ Validated strictly by [`SchemaValidator.java`](../common-core/src/main/java/dev/
   - `participant_modes` (`"SOLO_NPC"`, `"PLAYER_AND_NPC"`, `"PLAYER_AND_GROUP"`, `"MULTI_PLAYER"`, `"MIXED_GROUP"`, `"NPC_AUTONOMOUS"`)
   - `age_eligibility` (`"ADULTS_ONLY"`, `"ADULTS_AND_TEENS"`, `"FAMILY_ALL_AGES"`, `"ANY_NON_BABY"`)
   - `min_hearts` (`int`, `-100..200`, mapped onto `RelationshipRequirement`)
-  - `locations` (`string[]`, e.g. `"tavern"`, `"campfire"`, `"garden"`, `"fishing"`, `"picnic"`, `"seating"`, `"home"`, `"chessboard"`, `"game_table"`, `"riverbank"`)
+  - `locations` (`string[]`, e.g. `"tavern"`, `"campfire"`, `"garden"`, `"fishing"`, `"picnic"`, `"seating"`, `"home"`, `"chess"`, `"chessboard"`, `"connect_four"`, `"tic_tac_toe"`, `"game_table"`, `"riverbank"`) — physical bridge boards enforce exact game compatibility (`chess` never scores for `connect_four`/`tic_tac_toe`/`game_table` and vice versa)
   - `equipment` (`string[]` item/tag hints), `weather` (`"ANY"`, `"CLEAR"`, `"NOT_THUNDERING"`, `"CLEAR_OR_SHELTERED"`, `"SHELTERED_OR_CLEAR"`), `preferred_times` (`"ANY"`, `"MORNING"`, `"AFTERNOON"`, `"EVENING"`, `"NIGHT"`, `"SUNRISE"`, `"SUNSET"`)
   - `min_meaningful_ticks`, `expected_duration_ticks`, `max_duration_ticks`, `cooldown_ticks`
   - `autonomous_eligible` (`boolean`), `persistence_policy` (`"RESUME"`, `"TERMINATE_CLEANLY"`, `"EXPIRE_OR_CANCEL"`), `requires_fixed_participants` (`boolean`)

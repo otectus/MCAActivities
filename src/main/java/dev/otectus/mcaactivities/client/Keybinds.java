@@ -23,5 +23,12 @@ public final class Keybinds {
             CATEGORY
     );
 
+    public static final KeyMapping OPEN_BOARD_VIEW = new KeyMapping(
+            "key.mcaactivities.open_board_view",
+            InputConstants.Type.KEYSYM,
+            InputConstants.KEY_G,
+            CATEGORY
+    );
+
     private Keybinds() {}
 }

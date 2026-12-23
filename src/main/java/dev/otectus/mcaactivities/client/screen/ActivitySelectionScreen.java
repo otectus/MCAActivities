@@ -26,11 +26,15 @@ public final class ActivitySelectionScreen extends Screen {
 
     private static final int PANEL_W = 354;
     private static final int PANEL_H = 236;
+    private static final String[] SIDES = {"FIRST", "SECOND", "RANDOM"};
+    private static final String[] DIFFS = {"", "BEGINNER", "CASUAL", "SKILLED", "EXPERT"};
 
     private final S2COpenActivitySelectionPacket data;
     private int selectedIdx = 0;
     private int scrollOffset = 0;
     private boolean usePlayerLocation = false;
+    private int sideIdx = 0;
+    private int diffIdx = 0;
     private final Set<UUID> extraGuests = new LinkedHashSet<>();
 
     public ActivitySelectionScreen(S2COpenActivitySelectionPacket data) {
@@ -99,15 +103,32 @@ public final class ActivitySelectionScreen extends Screen {
         int rx = x0 + 178;
         int ry = y0 + 132;
 
-        addRenderableWidget(ActivitiesButton.plain(
-                rx, y0 + 176, 162, 18,
-                Component.translatable(usePlayerLocation ? "gui.mcaactivities.select.here" : "gui.mcaactivities.select.discovered"),
-                b -> {
-                    usePlayerLocation = !usePlayerLocation;
-                    layoutWidgets();
-                }));
-
-        if (cur != null && cur.supportsGroup() && !data.nearbyNpcs().isEmpty()) {
+        if (cur != null && cur.isTabletopGame()) {
+            addRenderableWidget(ActivitiesButton.plain(
+                    rx, y0 + 132, 162, 18,
+                    Component.translatable("gui.mcaactivities.challenge.side." + SIDES[sideIdx].toLowerCase()),
+                    b -> {
+                        sideIdx = (sideIdx + 1) % SIDES.length;
+                        layoutWidgets();
+                    }));
+            ActivitiesButton diffBtn = addRenderableWidget(ActivitiesButton.plain(
+                    rx, y0 + 153, 162, 18,
+                    diffIdx == 0
+                            ? Component.translatable("gui.mcaactivities.challenge.diff_default")
+                            : Component.translatable("gui.mcaactivities.challenge.diff_override", DIFFS[diffIdx]),
+                    b -> {
+                        int capOrd = diffOrd(data.maxDifficultyCap());
+                        for (int step = 1; step <= DIFFS.length; step++) {
+                            int cand = (diffIdx + step) % DIFFS.length;
+                            if (cand == 0 || diffOrd(DIFFS[cand]) <= capOrd) {
+                                diffIdx = cand;
+                                break;
+                            }
+                        }
+                        layoutWidgets();
+                    }));
+            diffBtn.active = data.allowDifficultyOverride();
+        } else if (cur != null && cur.supportsGroup() && !data.nearbyNpcs().isEmpty()) {
             for (int i = 0; i < Math.min(2, data.nearbyNpcs().size()); i++) {
                 S2COpenActivitySelectionPacket.NearbyNpcDto guest = data.nearbyNpcs().get(i);
                 addRenderableWidget(new ActivitiesCheckbox(
@@ -120,6 +141,14 @@ public final class ActivitySelectionScreen extends Screen {
                         }));
             }
         }
+
+        addRenderableWidget(ActivitiesButton.plain(
+                rx, y0 + 176, 162, 18,
+                Component.translatable(usePlayerLocation ? "gui.mcaactivities.select.here" : "gui.mcaactivities.select.discovered"),
+                b -> {
+                    usePlayerLocation = !usePlayerLocation;
+                    layoutWidgets();
+                }));
 
         ActivitiesButton inviteBtn = addRenderableWidget(ActivitiesButton.withIcon(
                 rx, y0 + 199, 162, 20,
@@ -134,12 +163,23 @@ public final class ActivitySelectionScreen extends Screen {
                                 cur.activityId(),
                                 usePlayerLocation,
                                 0L,
-                                List.copyOf(extraGuests)
+                                List.copyOf(extraGuests),
+                                cur.isTabletopGame() ? SIDES[sideIdx] : "FIRST",
+                                cur.isTabletopGame() ? DIFFS[diffIdx] : ""
                         ));
                         onClose();
                     }
                 }));
         inviteBtn.active = cur != null;
+    }
+
+    private static int diffOrd(String name) {
+        return switch (name == null ? "" : name.toUpperCase()) {
+            case "BEGINNER" -> 0;
+            case "CASUAL" -> 1;
+            case "SKILLED" -> 2;
+            default -> 3;
+        };
     }
 
     @Override
@@ -193,8 +233,10 @@ public final class ActivitySelectionScreen extends Screen {
             Component spot = cur.locationSummary().isBlank()
                     ? Component.translatable("gui.mcaactivities.select.nearby")
                     : Component.literal(cur.locationSummary());
-            ActivitiesTextures.drawFitted(gg, this.font,
-                    Component.translatable("gui.mcaactivities.select.spot", spot),
+            Component spotLine = (cur.isTabletopGame() && !cur.skillLabel().isBlank())
+                    ? Component.translatable("gui.mcaactivities.select.spot_skill", spot, cur.skillLabel())
+                    : Component.translatable("gui.mcaactivities.select.spot", spot);
+            ActivitiesTextures.drawFitted(gg, this.font, spotLine,
                     tx, y0 + 91, tw, ActivitiesPalette.PARCHMENT_INK_MUTED, false);
             if (!cur.reasonKey().isBlank()) {
                 int col = cur.eligible() ? ActivitiesPalette.PARCHMENT_GREEN : ActivitiesPalette.PARCHMENT_RED;

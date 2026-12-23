@@ -3,6 +3,7 @@ package dev.otectus.mcaactivities.network;
 import dev.otectus.mcaactivities.McaActivitiesMod;
 import dev.otectus.mcaactivities.network.packets.*;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.NetworkRegistry;
@@ -12,7 +13,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import java.util.Optional;
 
 public final class ActivitiesNetwork {
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "2";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(McaActivitiesMod.MOD_ID, "main"),
             () -> PROTOCOL,
@@ -53,6 +54,14 @@ public final class ActivitiesNetwork {
                 S2CActivityHudSyncPacket::encode, S2CActivityHudSyncPacket::decode,
                 S2CActivityHudSyncPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
 
+        CHANNEL.registerMessage(id++, S2COpenBoardChallengePacket.class,
+                S2COpenBoardChallengePacket::encode, S2COpenBoardChallengePacket::decode,
+                S2COpenBoardChallengePacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
+        CHANNEL.registerMessage(id++, S2CBoardReservationSyncPacket.class,
+                S2CBoardReservationSyncPacket::encode, S2CBoardReservationSyncPacket::decode,
+                S2CBoardReservationSyncPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
         CHANNEL.registerMessage(id++, C2SChessActionPacket.class,
                 C2SChessActionPacket::encode, C2SChessActionPacket::decode,
                 C2SChessActionPacket::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
@@ -72,11 +81,21 @@ public final class ActivitiesNetwork {
         CHANNEL.registerMessage(id++, C2SActivityControlPacket.class,
                 C2SActivityControlPacket::encode, C2SActivityControlPacket::decode,
                 C2SActivityControlPacket::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(id++, C2SBoardChallengePacket.class,
+                C2SBoardChallengePacket::encode, C2SBoardChallengePacket::decode,
+                C2SBoardChallengePacket::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
 
     public static void sendToPlayer(ServerPlayer player, Object packet) {
         if (player != null) {
             CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
+        }
+    }
+
+    public static void sendToDimension(ServerLevel level, Object packet) {
+        if (level != null) {
+            CHANNEL.send(PacketDistributor.DIMENSION.with(level::dimension), packet);
         }
     }
 

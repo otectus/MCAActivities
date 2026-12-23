@@ -58,16 +58,21 @@ By default (`StakesContract.NO_OP`), matches carry zero material currency or ite
 
 ## 3. Connect Four (`mcaactivities:connect_four`) & Tic-Tac-Toe (`mcaactivities:tic_tac_toe`)
 
-- **Connect Four**: Standard `7 x 6` vertical grid, column-drop validation (`0..6`), 4-in-a-row win detection (horizontal/vertical/both diagonals), full-board draw, plus `ConnectFourAi` heuristics.
-- **Tic-Tac-Toe**: `3 x 3` grid (`0..8`), `X`/`O` turn alternation, 3-in-a-row win/draw rules, plus `TicTacToeAi`.
+- **Connect Four**: Standard `7 x 6` vertical grid, column-drop validation (`0..6`), 4-in-a-row win detection (horizontal/vertical/both diagonals), last-cell victory before full-board draw, ordered `dropHistory` persistence, and `ConnectFourAi` (7-bit-per-column bitboard engine with mirrored TT, forced-block/suicide-above checks, and exact late-endgame solver).
+- **Tic-Tac-Toe**: `3 x 3` grid (`0..8`), `X`/`O` turn alternation, exact `moveCount` & `moveHistory` tracking, 8-line win/draw detection, and `TicTacToeAi` (complete O(1) minimax table with `0/4,520` suboptimal moves at Expert).
 
 ---
 
 ## 4. Physical Boards & Table Top Craft Sync
 
-- **Native Boards**: Right-clicking `ChessboardBlock` opens or spectates/plays chess anchored at that block; `ChessboardBlockEntity` stores the active FEN snapshot and last move highlights rendered live on top of the 3D board (`ChessboardBlockEntityRenderer`). Right-clicking `GameTableBlock` starts Tavern Dice (or Connect Four while sneaking). Breaking any active board invokes `TabletopGameManager.onBoardBrokenOrRemoved(...)`, abandoning the linked match safely without duplicating items or leaving orphaned anchors.
-- **Table Top Craft Bridge (Forge 1.20.1 only)**: When `table_top_craft` (`6.1.2`) is loaded on Forge 1.20.1:
-  - `TableTopCraftBoardBridge` discovers Chess, Connect Four, and Tic-Tac-Toe block entities via pure reflection (`MethodHandles`) and bridges `ChessTimerBlock` active turn indicators.
-  - Physical piece clicks on TTC boards are reconciled back to authoritative `ChessMatchState`/`ConnectFourMatchState`/`TicTacToeMatchState`, and server/NPC moves mirror onto the 3D block entity via `writeBoardState(...)`.
-  - **Shift + Right-Click** on a TTC board challenges a nearby MCA villager (`TableTopCraftInteractionHandler`) without interfering with TTC's normal single/PvP clicks.
-- **NeoForge 1.21.1 Status**: Upstream Table Top Craft has no 1.21.1 release (`UNAVAILABLE_API`), so NeoForge 1.21.1 uses native `ChessboardBlock` / `GameTableBlock` seamlessly while preserving the `TabletopBoardBridge` SPI.
+- **Native Boards**: Right-clicking `ChessboardBlock` opens or spectates/plays chess anchored at that block; `ChessboardBlockEntity` renders live 3D pieces (`ChessboardBlockEntityRenderer`). Right-clicking `GameTableBlock` starts Tavern Dice (or Connect Four while sneaking). Breaking any active board invokes `TabletopGameManager.onBoardBrokenOrRemoved(...)`, abandoning the linked match safely.
+- **Table Top Craft Bridge (Forge 1.20.1, `table_top_craft` `6.1.2`)**:
+  - `TableTopCraftBinding` binds exact descriptors via `MethodHandles` (zero static bytecode linkage) and probes Chess, Connect Four, Tic-Tac-Toe, animations, and Chess Timer independently.
+  - 9 narrowly gated `@Pseudo` optional mixins (`mcaactivities.mixins.json`, `TtcMixinPlugin`) protect reserved boards and paired clocks across TTC's native server packets and clock ticks while keeping unreserved boards, free play, shift-settings, dyeing, resets, and human multiplayer untouched.
+  - **Challenge Gesture**: Aim at an idle TTC board and press **`V`**, or right-click with an **Activity Journal**, to open `BoardChallengeScreen` (or invite a villager directly via **Shift + Right-Click** on the villager). Ordinary TTC Shift + Right-Click settings/reset gestures are never hijacked on unreserved boards.
+  - **Native Incremental Sync**:
+    - Chess uses native `MoveFactory.createMove` / `makeMove` transitions (preserving `ChessMoveLog`, previous-move highlights, particles, animations, custom colors, and human-only advancements) and 4-arg `FenUtil.createGameFromFEN` for controlled rebuilds so castling/first-move flags stay exact.
+    - Connect Four uses incremental `addPieceToColumn(byte)` with `6 * col + landingRow` animations (removing legacy color-interleave reconstruction) and validates imported boards strictly.
+    - Tic-Tac-Toe uses `setTicTacToeGame` + single-cell `setTicTacToeFrameAt(0, cell)` preserving custom marker colors and top-face negative-coordinate hit mapping.
+    - Optional paired **Chess Clock** (`ChessTimerBlock`) coordinates TTC 6.1.2 `LEFT`/`RIGHT` button inversion, facing-to-color mapping, animation pauses, sub-second accumulation, flag fall, and missing-clock recovery.
+- **NeoForge 1.21.1 Status**: Upstream Table Top Craft has no 1.21.1 release (`UNAVAILABLE_API`), so NeoForge 1.21.1 uses native `ChessboardBlock` / `GameTableBlock` seamlessly while sharing `common-core/` AI and rule engines.

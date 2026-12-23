@@ -5,6 +5,7 @@ import dev.otectus.mcaactivities.core.lifecycle.ActivityInstanceState;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityLifecycleState;
 import dev.otectus.mcaactivities.core.lifecycle.LocationAnchorSnapshot;
 import dev.otectus.mcaactivities.core.lifecycle.ParticipantState;
+import dev.otectus.mcaactivities.location.LocationDiscoveryService;
 import dev.otectus.mcaactivities.location.SeatingService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
@@ -26,13 +27,14 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Bounded, interrupt-safe AI coordinator for active NPC activity participants.
- * Never permanently overrides MCA AI goals and cleans up seats/props on every exit path.
+ * Never teleports villagers, never permanently overrides MCA AI goals, gracefully falls back
+ * from disappeared seats to standing, and cleans up seats/props on every exit path.
  */
 public final class ActivityNpcController {
     private static final class NpcBinding {
         final UUID instanceId;
         final BlockPos targetPos;
-        final boolean shouldSit;
+        boolean shouldSit;
         final float facingYaw;
         final PlayerOrderWatch orders;
         /** Set once the activity hands out waypoints: only then does an active participant keep walking. */
@@ -69,6 +71,20 @@ public final class ActivityNpcController {
 
     public void assignNpc(UUID npcId, UUID instanceId, BlockPos targetPos, boolean shouldSit, float facingYaw) {
         activeBindings.put(npcId, new NpcBinding(instanceId, targetPos, shouldSit, facingYaw));
+    }
+
+    /**
+     * Performs a natural board-interaction gesture (glance at board + main-hand reach/swing)
+     * without moving or mutating the villager's actual inventory items.
+     */
+    public void playTabletopGesture(ServerLevel level, UUID npcId, BlockPos boardPos) {
+        if (level == null || npcId == null) return;
+        Entity e = level.getEntity(npcId);
+        if (!(e instanceof LivingEntity le) || !le.isAlive()) return;
+        if (le instanceof Mob mob && boardPos != null) {
+            mob.getLookControl().setLookAt(boardPos.getX() + 0.5, boardPos.getY() + 0.85, boardPos.getZ() + 0.5);
+        }
+        le.swing(InteractionHand.MAIN_HAND);
     }
 
     public void equipTemporaryProp(ServerLevel level, UUID npcId, ItemStack stack) {
@@ -116,10 +132,9 @@ public final class ActivityNpcController {
     }
 
     /**
-     * Checks arrival, leisurely navigation, sitting, facing, and emergency hazards.
+     * Checks arrival, leisurely navigation, sitting (with graceful standing fallback if a seat
+     * disappears), facing, and emergency hazards.
      * Returns an interrupt reason if the activity must immediately terminate.
-     *
-     * @param attended whether a player is talking to this villager or has its menu open
      */
     public String tickParticipant(ServerLevel level, ActivityInstanceState instance, UUID npcId,
                                   double walkSpeed, BlockPos lookTarget, boolean attended) {
@@ -159,12 +174,14 @@ public final class ActivityNpcController {
         double distSq = mob.blockPosition().distSqr(binding.targetPos);
         if (instance.getLifecycleState() == ActivityLifecycleState.TRAVELING) {
             if (attended) {
-                // Walking off would take the villager out of MCA's interaction range and close the player's menu.
                 mob.getNavigation().stop();
             } else if (distSq <= 6.25) {
                 mob.getNavigation().stop();
                 record.setState(ParticipantState.ARRIVED);
                 binding.stuckTicks = 0;
+                if (lookTarget != null) {
+                    mob.getLookControl().setLookAt(lookTarget.getX() + 0.5, lookTarget.getY() + 0.9, lookTarget.getZ() + 0.5);
+                }
             } else {
                 if (mob.getNavigation().isDone() || (level.getGameTime() % 20L == 0L)) {
                     walkToTarget(mob, binding, walkSpeed);
@@ -172,7 +189,6 @@ public final class ActivityNpcController {
                 if (Math.abs(distSq - binding.lastDistSq) < 0.15) {
                     binding.stuckTicks++;
                     if (binding.stuckTicks > 240) {
-                        // Do not routinely teleport; fail travel gracefully if completely unreachable.
                         return "location_unreachable";
                     }
                 } else {
@@ -182,8 +198,19 @@ public final class ActivityNpcController {
             }
         } else if (instance.getLifecycleState() == ActivityLifecycleState.ACTIVE) {
             record.setState(ParticipantState.ACTIVE);
-            if (binding.shouldSit && !mob.isPassenger()) {
-                seatingService.sitAt(level, mob, binding.targetPos, binding.facingYaw);
+            if (binding.shouldSit) {
+                boolean seatStillValid = LocationDiscoveryService.isSeatableBlock(level.getBlockState(binding.targetPos));
+                if (!seatStillValid) {
+                    // Seat disappeared: gracefully stand at the board instead of aborting or floating.
+                    if (mob.isPassenger()) {
+                        seatingService.standUp(mob);
+                    }
+                    binding.shouldSit = false;
+                } else if (!mob.isPassenger()) {
+                    if (!seatingService.sitAt(level, mob, binding.targetPos, binding.facingYaw)) {
+                        binding.shouldSit = false;
+                    }
+                }
             }
             if (binding.walking) {
                 if (attended) {
@@ -193,7 +220,7 @@ public final class ActivityNpcController {
                 }
             }
             if (lookTarget != null) {
-                mob.getLookControl().setLookAt(lookTarget.getX() + 0.5, lookTarget.getY() + 1.0, lookTarget.getZ() + 0.5);
+                mob.getLookControl().setLookAt(lookTarget.getX() + 0.5, lookTarget.getY() + 0.9, lookTarget.getZ() + 0.5);
             }
         }
         return null;

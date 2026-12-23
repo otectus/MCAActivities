@@ -273,12 +273,12 @@ public final class ActivityJournalScreen extends Screen {
                     if (i > 0) {
                         gg.fill(textX, ry - 1, wellX + wellW - (hasScroll ? 20 : 8), ry, 0x335A3E1A);
                     }
-                    Component line = Component.literal(m.participants() + " — " + m.outcomeText());
-                    if (m.count() > 1) {
-                        line = line.copy().append(Component.translatable(
-                                "gui.mcaactivities.journal.count_suffix", m.count()));
+                    String label = (m.sidesText() != null && !m.sidesText().isBlank() ? m.sidesText() : m.participants())
+                            + " — " + m.outcomeText();
+                    if (m.count() > 0) {
+                        label += " (" + m.count() + " moves" + (m.elapsedSeconds() > 0 ? ", " + m.elapsedSeconds() + "s" : "") + ")";
                     }
-                    ActivitiesTextures.drawFitted(gg, this.font, line,
+                    ActivitiesTextures.drawFitted(gg, this.font, Component.literal(label),
                             textX, ry + 4, contentMaxW, ActivitiesPalette.PARCHMENT_INK, false);
                 }
             }

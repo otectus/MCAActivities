@@ -13,6 +13,7 @@ public final class ServerPacketRouter {
         void handleTtcGameAction(ServerPlayer player, C2STtcGameActionPacket pkt);
         void handleInvitationAction(ServerPlayer player, C2SInvitationActionPacket pkt);
         void handleActivityControl(ServerPlayer player, C2SActivityControlPacket pkt);
+        void handleBoardChallenge(ServerPlayer player, C2SBoardChallengePacket pkt);
     }
 
     private static volatile Handler handler;

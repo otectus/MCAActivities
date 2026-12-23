@@ -75,6 +75,8 @@ public final class ActivityManager {
     private final PerPlayerRateLimiter rateLimiter = new PerPlayerRateLimiter(8.0, 0.25);
     private final BoundedWorkQueue<Runnable> workQueue = new BoundedWorkQueue<>(128);
     private final Map<UUID, UUID> entityToActivity = new LinkedHashMap<>();
+    private final Map<UUID, ActivityServices.TabletopMatchLaunchOptions> pendingTabletopOptions = new LinkedHashMap<>();
+    private final Map<UUID, Long> awayGraceStartTick = new LinkedHashMap<>();
     private final Random rng = new Random();
 
     private ActivityServices.ConsequenceSink consequenceSink;
@@ -179,9 +181,15 @@ public final class ActivityManager {
         npcController.releaseAll(server);
         seating.cleanupAll(server);
         entityToActivity.clear();
+        pendingTabletopOptions.clear();
+        awayGraceStartTick.clear();
         locations.clearOccupied();
         workQueue.clear();
         rateLimiter.clear();
+    }
+
+    public void playVillagerTabletopGesture(ServerLevel level, UUID npcId, BlockPos boardPos) {
+        npcController.playTabletopGesture(level, npcId, boardPos);
     }
 
     public void tick(MinecraftServer server) {
@@ -224,7 +232,14 @@ public final class ActivityManager {
         if (player == null || npc == null || !(player.level() instanceof ServerLevel level)) return;
         if (!McaCompat.isMcaVillager(npc)) return;
 
+        ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
         NpcPreferenceProfile profile = preferences.getOrCreate(level, npc);
+        dev.otectus.mcaactivities.core.game.NpcGameProfile gameProf = data.getOrCreateNpcGameProfile(npc.getUUID());
+        dev.otectus.mcaactivities.core.game.chess.ai.ChessDifficulty cap = ActivitiesConfig.COMMON.maxGameDifficultyCap.get();
+        boolean allowDiffOverride = ActivitiesConfig.COMMON.allowPlayerDifficultyOverride.get();
+        String personality = McaCompat.getPersonalityName(npc);
+        String profession = McaCompat.getProfessionId(npc);
+
         List<S2COpenActivitySelectionPacket.OptionDto> options = new ArrayList<>();
         for (ActivityDefinitionSpec spec : registry.all()) {
             if (!spec.enabled()) continue;
@@ -235,9 +250,23 @@ public final class ActivityManager {
             boolean ok = eval.decision() == InvitationEvaluator.Decision.ACCEPT;
             boolean later = eval.decision() == InvitationEvaluator.Decision.SUGGEST_LATER_TIME;
             String locSummary = loc.map(LocationAnchorSnapshot::displayName).orElse("No nearby spot");
+            boolean isTabletop = spec.supportsTabletopGame()
+                    && !dev.otectus.mcaactivities.core.game.TabletopGameId.TAVERN_DICE.equals(spec.tabletopGameId());
+            String skillLabel = "";
+            if (isTabletop) {
+                dev.otectus.mcaactivities.core.game.chess.ai.ChessDifficulty fallback =
+                        dev.otectus.mcaactivities.core.game.TabletopGameId.CONNECT_FOUR.equals(spec.tabletopGameId())
+                                ? ActivitiesConfig.COMMON.defaultConnectFourDifficulty.get()
+                                : (dev.otectus.mcaactivities.core.game.TabletopGameId.TIC_TAC_TOE.equals(spec.tabletopGameId())
+                                ? ActivitiesConfig.COMMON.defaultTicTacToeDifficulty.get()
+                                : ActivitiesConfig.COMMON.defaultChessDifficulty.get());
+                skillLabel = gameProf.resolveDifficulty(spec.tabletopGameId(), cap, null, false,
+                        fallback, personality, profession, java.util.Set.of()).name();
+            }
             options.add(new S2COpenActivitySelectionPacket.OptionDto(
                     spec.id(), spec.titleKey(), spec.descriptionKey(),
-                    ok, later, eval.reasonKey(), locSummary, spec.maxParticipants() > 2));
+                    ok, later, eval.reasonKey(), locSummary, spec.maxParticipants() > 2,
+                    isTabletop, skillLabel));
         }
 
         List<S2COpenActivitySelectionPacket.NearbyNpcDto> nearby = new ArrayList<>();
@@ -249,10 +278,9 @@ public final class ActivityManager {
         }
 
         List<String> discovered = new ArrayList<>(profile.getDiscoveredInterests(player.getUUID()));
-        String personality = McaCompat.getPersonalityName(npc);
         ActivitiesNetwork.sendToPlayer(player, new S2COpenActivitySelectionPacket(
                 npc.getUUID(), npc.getDisplayName().getString(), personality,
-                discovered, options, nearby));
+                discovered, options, nearby, allowDiffOverride, cap.name()));
     }
 
     public void openJournalScreenForPlayer(ServerPlayer player) {
@@ -280,7 +308,8 @@ public final class ActivityManager {
 
         List<S2COpenJournalPacket.MatchSummaryDto> matchDtos = data.matchHistory().snapshot().stream()
                 .map(s -> new S2COpenJournalPacket.MatchSummaryDto(
-                        s.gameId(), String.join(" vs ", s.participantNames()), s.outcomeText(), s.totalMovesOrRounds()))
+                        s.gameId(), String.join(" vs ", s.participantNames()), s.outcomeText(), s.totalMovesOrRounds(),
+                        s.sidesText(), (int) Math.max(0L, s.elapsedActiveTicks() / 20L), s.endReason()))
                 .toList();
 
         List<S2COpenJournalPacket.InterestDto> interestDtos = new ArrayList<>();
@@ -299,6 +328,12 @@ public final class ActivityManager {
 
     public boolean proposePlayerInvite(ServerPlayer player, UUID targetNpcId, String activityId,
                                        boolean usePlayerLoc, List<UUID> extraGuestIds) {
+        return proposePlayerInvite(player, targetNpcId, activityId, usePlayerLoc, extraGuestIds, "FIRST", "");
+    }
+
+    public boolean proposePlayerInvite(ServerPlayer player, UUID targetNpcId, String activityId,
+                                       boolean usePlayerLoc, List<UUID> extraGuestIds,
+                                       String sidePreference, String difficultyOverride) {
         ServerLevel level = player.serverLevel();
         if (!rateLimiter.tryConsume(player.getUUID(), level.getGameTime())) {
             player.sendSystemMessage(Component.translatable("msg.mcaactivities.rate_limited"));
@@ -358,7 +393,29 @@ public final class ActivityManager {
         inv.getAcceptedIds().addAll(guests);
         inv.setState(InvitationState.ACCEPTED);
         McaCompat.sayToPlayer(npc, player, Component.translatable("reason.mcaactivities.accepted"));
-        return launchFromInvitation(player.server, inv).isPresent();
+        Optional<ActivityInstanceState> launched = launchFromInvitation(player.server, inv);
+        if (launched.isPresent() && spec.supportsTabletopGame()) {
+            pendingTabletopOptions.put(launched.get().getInstanceId(),
+                    new ActivityServices.TabletopMatchLaunchOptions(
+                            sidePreference == null || sidePreference.isBlank() ? "FIRST" : sidePreference,
+                            difficultyOverride == null ? "" : difficultyOverride,
+                            false, true, false, false, null));
+        }
+        return launched.isPresent();
+    }
+
+    public Optional<ActivityInstanceState> startDirectTabletopActivity(
+            ServerLevel level,
+            ActivityDefinitionSpec spec,
+            ServerPlayer player,
+            LivingEntity npc,
+            LocationAnchorSnapshot location,
+            ActivityServices.TabletopMatchLaunchOptions options) {
+        Optional<ActivityInstanceState> started = startDirectActivity(level, spec, List.of(player, npc), location, false);
+        if (started.isPresent() && options != null) {
+            pendingTabletopOptions.put(started.get().getInstanceId(), options);
+        }
+        return started;
     }
 
     public Optional<ActivityInstanceState> launchFromInvitation(MinecraftServer server, InvitationRecord inv) {
@@ -445,7 +502,7 @@ public final class ActivityManager {
 
         LocationAnchorSnapshot loc = inst.getLocation();
         if (loc != null) {
-            locations.markOccupied(new BlockPos(loc.x(), loc.y(), loc.z()));
+            locations.markOccupied(level, new BlockPos(loc.x(), loc.y(), loc.z()));
         }
 
         boolean shouldSit = requiresSeating(spec);
@@ -456,15 +513,28 @@ public final class ActivityManager {
                 BlockPos target = new BlockPos(loc.x(), loc.y(), loc.z());
                 float yaw = 0f;
                 if (!loc.seatCoords().isEmpty()) {
-                    var sc = loc.seatCoords().get(seatIdx % loc.seatCoords().size());
+                    // For tabletop games where the player stands on side 0, seat the villager across on side 1!
+                    int pickIdx = (spec.supportsTabletopGame() && loc.seatCoords().size() >= 2 && !inst.isAutonomous())
+                            ? 1 : (seatIdx % loc.seatCoords().size());
+                    var sc = loc.seatCoords().get(pickIdx);
                     target = new BlockPos(sc.x(), sc.y(), sc.z());
                     yaw = sc.yaw();
-                    pr.setAssignedSeatIndex(seatIdx % loc.seatCoords().size());
+                    pr.setAssignedSeatIndex(pickIdx);
                     seatIdx++;
                 }
-                npcController.assignNpc(pr.getParticipantId(), inst.getInstanceId(), target, shouldSit, yaw);
+                boolean sitAtTarget = shouldSit && LocationDiscoveryService.isSeatableBlock(level.getBlockState(target));
+                npcController.assignNpc(pr.getParticipantId(), inst.getInstanceId(), target, sitAtTarget, yaw);
             } else if (!pr.isNpc()) {
-                pr.setState(ParticipantState.ARRIVED);
+                // For tabletop games, require the player to actually be present near the board before first turn/clock starts.
+                if (spec.supportsTabletopGame() && loc != null) {
+                    Entity pe = level.getEntity(pr.getParticipantId());
+                    BlockPos focal = new BlockPos(loc.x(), loc.y(), loc.z());
+                    if (pe != null && pe.blockPosition().distSqr(focal) <= 36.0) {
+                        pr.setState(ParticipantState.ARRIVED);
+                    }
+                } else {
+                    pr.setState(ParticipantState.ARRIVED);
+                }
             }
         }
 
@@ -497,26 +567,48 @@ public final class ActivityManager {
                     : BlockPos.ZERO;
             for (ActivityParticipantRecord pr : new ArrayList<>(inst.getParticipants().values())) {
                 if (pr.isNpc() && pr.getState().isCommitted()) {
+                    ParticipantState beforeState = pr.getState();
                     String err = npcController.tickParticipant(level, inst, pr.getParticipantId(), 0.68, focal,
                             isAttended(level, pr.getParticipantId()));
                     if (err != null) {
+                        if ("location_unreachable".equals(err)) {
+                            for (UUID pid : inst.activePlayerIds()) {
+                                if (level.getEntity(pid) instanceof ServerPlayer sp) {
+                                    sp.displayClientMessage(Component.translatable("msg.mcaactivities.villager_path_blocked", pr.getDisplayName()), true);
+                                }
+                            }
+                        }
                         withdrawParticipant(server, inst.getInstanceId(), pr.getParticipantId(), err);
-                    } else if (pr.getState() == ParticipantState.ARRIVED && consequenceSink != null) {
-                        consequenceSink.onParticipantArrived(level, inst, pr.getParticipantId());
+                    } else if (beforeState != ParticipantState.ARRIVED && pr.getState() == ParticipantState.ARRIVED) {
+                        if (spec.supportsTabletopGame()) {
+                            Entity npcEnt = level.getEntity(pr.getParticipantId());
+                            for (UUID pid : inst.activePlayerIds()) {
+                                if (npcEnt != null && level.getEntity(pid) instanceof ServerPlayer sp) {
+                                    McaCompat.sayToPlayer(npcEnt, sp, Component.translatable("dialogue.mcaactivities.game.arrived"));
+                                }
+                            }
+                        }
+                        if (consequenceSink != null) {
+                            consequenceSink.onParticipantArrived(level, inst, pr.getParticipantId());
+                        }
                     }
                 } else if (!pr.isNpc()) {
                     Entity pe = level.getEntity(pr.getParticipantId());
+                    double arrivalRadiusSq = spec.supportsTabletopGame() ? 36.0 : 100.0;
                     if (!(pe instanceof ServerPlayer sp) || !sp.isAlive()) {
                         withdrawParticipant(server, inst.getInstanceId(), pr.getParticipantId(), "player_unavailable");
-                    } else if (sp.blockPosition().distSqr(focal) <= 100.0) {
+                    } else if (sp.blockPosition().distSqr(focal) <= arrivalRadiusSq) {
                         pr.setState(ParticipantState.ARRIVED);
                     }
                 }
             }
 
             if (inst.getLifecycleState() == ActivityLifecycleState.CLOSED) return;
-            if (GroupParticipationRules.canStartWithArrivals(spec, inst)
-                    || (now - inst.getCreatedTick() > 400L && inst.countArrivedOrActiveNonSpectators() >= spec.minParticipants())) {
+            boolean ready = spec.supportsTabletopGame()
+                    ? inst.countArrivedOrActiveNonSpectators() >= spec.minParticipants()
+                    : (GroupParticipationRules.canStartWithArrivals(spec, inst)
+                    || (now - inst.getCreatedTick() > 400L && inst.countArrivedOrActiveNonSpectators() >= spec.minParticipants()));
+            if (ready) {
                 initiateActivePhase(level, spec, inst, now);
             } else if (now - inst.getCreatedTick() > 1200L) {
                 interruptActivity(server, inst.getInstanceId(), "assembly_timeout");
@@ -544,12 +636,23 @@ public final class ActivityManager {
             }
         }
 
-        // Launch tabletop match if this activity wraps a tabletop game
+        // Launch tabletop match if this activity wraps a tabletop game — handle failed creation explicitly!
         if (spec.supportsTabletopGame() && gameStarter != null && inst.getGameMatchId() == null) {
             BlockPos boardPos = inst.getLocation() != null
                     ? new BlockPos(inst.getLocation().x(), inst.getLocation().y(), inst.getLocation().z())
-                    : BlockPos.ZERO;
-            gameStarter.startMatchForActivity(level, spec, inst, boardPos).ifPresent(inst::setGameMatchId);
+                    : null;
+            ActivityServices.TabletopMatchLaunchOptions opts = pendingTabletopOptions.remove(inst.getInstanceId());
+            Optional<UUID> startedMatch = gameStarter.startMatchForActivity(level, spec, inst, boardPos, opts);
+            if (startedMatch.isEmpty()) {
+                for (UUID pid : inst.activePlayerIds()) {
+                    if (level.getEntity(pid) instanceof ServerPlayer sp) {
+                        sp.displayClientMessage(Component.translatable("msg.mcaactivities.match_start_failed"), true);
+                    }
+                }
+                cancelActivity(level.getServer(), inst.getInstanceId(), "match_start_failed");
+                return;
+            }
+            inst.setGameMatchId(startedMatch.get());
         }
 
         // Notify nearby players gently
@@ -598,9 +701,22 @@ public final class ActivityManager {
             } else {
                 Entity pe = level.getEntity(pr.getParticipantId());
                 if (!(pe instanceof ServerPlayer sp) || !sp.isAlive() || sp.hurtTime > 0) {
+                    awayGraceStartTick.remove(pr.getParticipantId());
                     withdrawParticipant(server, inst.getInstanceId(), pr.getParticipantId(), "player_left_or_hurt");
-                } else if (sp.blockPosition().distSqr(anchor) > 1024.0 && !spec.id().equals("mcaactivities:take_a_walk")) {
-                    withdrawParticipant(server, inst.getInstanceId(), pr.getParticipantId(), "player_walked_away");
+                } else if (!spec.id().equals("mcaactivities:take_a_walk")) {
+                    double maxDistSq = spec.supportsTabletopGame() ? 256.0 : 1024.0;
+                    if (sp.blockPosition().distSqr(anchor) > maxDistSq) {
+                        long awaySince = awayGraceStartTick.computeIfAbsent(pr.getParticipantId(), k -> now);
+                        long grace = spec.supportsTabletopGame()
+                                ? Math.min(400L, ActivitiesConfig.COMMON.recoveryGraceTicks.get())
+                                : 40L;
+                        if (now - awaySince >= grace) {
+                            awayGraceStartTick.remove(pr.getParticipantId());
+                            withdrawParticipant(server, inst.getInstanceId(), pr.getParticipantId(), "player_walked_away");
+                        }
+                    } else {
+                        awayGraceStartTick.remove(pr.getParticipantId());
+                    }
                 }
             }
         }
@@ -922,7 +1038,13 @@ public final class ActivityManager {
         }
 
         if (inst.getLocation() != null) {
-            locations.releaseOccupied(new BlockPos(inst.getLocation().x(), inst.getLocation().y(), inst.getLocation().z()));
+            BlockPos anchorPos = new BlockPos(inst.getLocation().x(), inst.getLocation().y(), inst.getLocation().z());
+            if (level != null) locations.releaseOccupied(level, anchorPos);
+            else locations.releaseOccupied(anchorPos);
+        }
+        pendingTabletopOptions.remove(inst.getInstanceId());
+        for (UUID pid : inst.getParticipants().keySet()) {
+            awayGraceStartTick.remove(pid);
         }
         ActivityLifecycleMachine.close(inst, now);
         ActivitiesSavedData data = ActivitiesSavedData.get(server);

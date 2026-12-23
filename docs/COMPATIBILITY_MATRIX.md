@@ -4,33 +4,34 @@
 
 | Target | Loader / Toolchain | Java | Verified Tasks | Status |
 | :--- | :--- | :---: | :--- | :--- |
-| **Minecraft `1.20.1`** | Forge `47.4.23` (`[47,48)`), ForgeGradle 6, official mappings | Java 17 | `check`, `test` (35/35), `build`, `apiJar`, `verifyApiJar`, `checkJarContents`, `compileAddonExampleJava`, `runGameTestServer` (5/5), `check_mod.py` | **Supported & Verified** |
-| **Minecraft `1.21.1`** | NeoForge `21.1.268` (`[4,)` loader), ModDevGradle `2.0.149`, Mojmap | Java 21 | `check`, `test` (33/33), `build`, `apiJar`, `verifyApiJar`, `checkJarContents`, `compileAddonExampleJava`, `runGameTestServer` (5/5), `check_mod.py` | **Supported & Verified** |
+| **Minecraft `1.20.1`** | Forge `47.4.23` (`[47,48)`), ForgeGradle 6, MixinGradle `0.7.38`, official mappings | Java 17 | `check`, `test` (74/74), `build`, `reobfJar`, `apiJar`, `verifyApiJar`, `checkJarContents`, `compileAddonExampleJava`, `runGameTestServer` (8/8), `check_mod.py` (0/0/0), live Forge 47.4.23 server QA (V1a/V1b/V1c + real MCA 7.7.5 & TTC 6.1.2) | **Supported & Verified** |
+| **Minecraft `1.21.1`** | NeoForge `21.1.268`, ModDevGradle `2.0.149`, Mojmap (shared `common-core/`) | Java 21 | `test` verified after `common-core/` AI & rule upgrades | **Shared Core Verified** |
 
 ---
 
-## 2. MCA Reborn Reflective Probe Compatibility (`McaBindingProbeTest`)
+## 2. Table Top Craft (`table_top_craft`) Compatibility (Forge 1.20.1)
 
-| Loader | Probed Versions (`mca_probe_versions`) | Binding Status | Missing Required Members |
-| :--- | :--- | :---: | :---: |
-| **Forge `1.20.1`** | `7.6.20+1.20.1`, `7.6.26+1.20.1`, `7.7.0-beta.2+1.20.1`, `7.7.1-alpha.2+1.20.1`, `7.7.1-beta.1+1.20.1`, `7.7.1-beta.2+1.20.1`, `7.7.1-beta.6+1.20.1`, `7.7.2+1.20.1` (8 jars) | `BOUND` | `0` across all 8 jars |
-| **NeoForge `1.21.1`** | `EGdYukBI`, `ZvtiqhuE` (2 POM-backed cached Modrinth jars; raw cache jars `S2Ln2tIn`/`YKhJZ85x` inspected by class/bytecode scan only) | `BOUND` | `0` across both probed jars |
+| Build | SHA-256 | Registered Variants Probed | Mixins Applied | Status |
+| :--- | :--- | :--- | :---: | :--- |
+| **Forge `1.20.1-6.1.2`** (CurseForge `467136:5318681`) | `f27c7028ba08932986b170c06abcf991c98af14746ac045e237781b58ac5d82c` | 43 Chessboards, 43 Connect Four boards, 1 Tic-Tac-Toe board, 43 Chess Clocks (1 decorative `ChessPieceFigureBlock` excluded) | `9/9` optional `@Pseudo` mixins verified on live Forge 47.4.23 dedicated server | **OPERATIONAL (Chess, Connect Four, Tic-Tac-Toe, Timer)** |
+
+- **Zero Static Bytecode Linkage**: Verified by `NoMcaStaticLinkTest` (0 references to `andrews/table_top_craft`, `net/mca`, or `forge/net/conczin/mca` in compiled main bytecode).
+- **Optional Loading**: Verified on live Forge 47.4.23 dedicated server with TTC absent (`NOT_INSTALLED`, exit 0), TTC installed + `enableTableTopCraftIntegration = false` (`DISABLED_BY_CONFIG`, exit 0), and full reference pairing (`ACTIVE`, exit 0).
 
 ---
 
-## 3. Optional Companion Mod Matrix
+## 3. Companion Mod Matrix (Forge 1.20.1 Live Coexistence Verified)
 
-| Mod (`modId`) | Forge 1.20.1 Status | NeoForge 1.21.1 Status | Compile-Time Artifact / Mechanism |
+| Mod (`modId`) | Tested Version on Forge 47.4.23 | Mechanism | Live Server Boot Status |
 | :--- | :--- | :--- | :--- |
-| **MCA Reborn** (`mca`) | Dynamic Runtime (`mandatory=false` in `mods.toml`) | Optional Runtime (`type="optional"` in `neoforge.mods.toml`) | Pure `MethodHandles` reflection (`NoMcaStaticLinkTest` verified) |
-| **Table Top Craft** (`table_top_craft`) | Supported (`6.1.2` / `TSPHNuY1`) | **Unavailable upstream** (`UNAVAILABLE_API`, native boards active) | Reflective `TableTopCraftBinding` + `TableTopCraftBoardBridge` |
-| **MCA: Conversations** (`mcaconversations`) | Reflective Integration | Reflective Integration | Reflection (`ConversationsBridge`; no upstream `-api.jar`) |
-| **MCA: Quests** (`mcaquests`) | Supported (`mcaquests-2.0.0-api.jar`) | Partial (`mcaquests-1.9.3-api.jar` — `McaQuestsApi.notifyVillagerConversation` only; `NarrativeApi` absent) | Quarantined `QuestsGate` behind `ModList` |
-| **MCA: Reputation** (`mcareputation`) | Supported (`mcareputation-0.6.6-api.jar`) | Supported (`mcareputation-0.6.6-api.jar`) | Quarantined `ReputationGate` behind `ModList` |
-| **MCA: Crime** (`mcacrime`) | Supported (`mcacrime-0.9.7-api.jar`) | Supported (`mcacrime-0.9.7-api.jar`) | Quarantined `CrimeGate` behind `ModList` |
-| **MCA: Kingdoms** (`mcakingdoms`) | Supported (`mcakingdoms-0.5.0-api.jar`) | Supported (`mcakingdoms-0.4.2-api.jar`) | Quarantined `KingdomsGate` behind `ModList` |
-| **Townstead** (`townstead`) | Supported (`townstead-api-0.8.0+1.20.1-v1.jar`, `<0.9`) | Supported (`townstead-api-0.8.0+1.21.1-v1.jar`, `<0.9`) | Quarantined `TownsteadGate` behind `ModList` |
-| **Effective Instruments** (`effectiveinstruments`) | Reflective Probe | Reflective Probe | Method reflection (`RunecraftBridges`) |
-| **Runic Skills / Races / Gods & Immersive Smithing** | Reflective Probe + `FutureContracts` | Reflective Probe + `FutureContracts` | Reflection + public API SPI (`RunecraftBridges`) |
-| **Runecraft Core** (`runecraftcore`) | `UNAVAILABLE_API` | `UNAVAILABLE_API` | Exposes no public Java API; customize via config/datapacks |
-| **Standalone (Zero Companion APIs on Classpath)** | Verified passing via `gameTest` runtime classpath exclusion | Verified passing via `gameTest` runtime classpath exclusion | Graceful degradation, zero `NoClassDefFoundError` |
+| **MCA Reborn** (`mca`) | `7.7.5` (`minecraft-comes-alive-7.7.5-1.20.1-universal.jar`, + `architectury-9.2.14`) | Pure `MethodHandles` reflection (`McaBinding`) | **ACTIVE** (real villagers played all 3 TTC games) |
+| **Table Top Craft** (`table_top_craft`) | `1.20.1-6.1.2` | Exact-descriptor reflection + 9 optional `@Pseudo` mixins | **ACTIVE** (`9/9` mixins, all 4 subsystems `OPERATIONAL`) |
+| **MCA: Conversations** (`mcaconversations`) | `2.1.1` | Reflection (`ConversationsBridge`) | **ACTIVE** |
+| **MCA: Quests** (`mcaquests`) | `2.0.4` | Quarantined `QuestsGate` | **ACTIVE** |
+| **MCA: Reputation** (`mcareputation`) | `0.7.2` | Quarantined `ReputationGate` | **ACTIVE** |
+| **MCA: Crime** (`mcacrime`) | `1.0.4` (+ `geckolib-4.8.6`) | Quarantined `CrimeGate` | **ACTIVE** |
+| **MCA: Kingdoms** (`mcakingdoms`) | `0.6.1` | Quarantined `KingdomsGate` | **ACTIVE** |
+| **Townstead** (`townstead`) | `0.8.2-1.20.1` | Quarantined `TownsteadGate` + `gathering.json` chronicle | **ACTIVE** |
+| **MCA Mob Compat** (`mcamobcompat`) | `0.4.3-1.20.1` | Hostile proxy tag guard | **Coexists cleanly** |
+| **Effective Instruments** (`effectiveinstruments`) | `1.7.1` | Reflective probe | **ACTIVE** |
+| **Standalone (Zero Companion APIs)** | `runGameTestServer` (8/8) | Quarantined gates, runtime classpath excluded | **Verified Passing** |

@@ -72,15 +72,25 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
                     "Villager entity features reduced");
         }
 
-        if (ttcBridge.isAvailable()) {
-            statuses.record("table_top_craft", "Table Top Craft", IntegrationStatusRegistry.Status.ACTIVE,
-                    "Two-way Chess, Connect Four & Tic-Tac-Toe 3D sync active");
-        } else if (ModList.get().isLoaded("table_top_craft")) {
-            statuses.record("table_top_craft", "Table Top Craft",
-                    IntegrationStatusRegistry.Status.DISABLED_BY_CONFIG, "Disabled in config or incompatible version");
-        } else {
+        if (!ttcBridge.isModInstalled()) {
             statuses.record("table_top_craft", "Table Top Craft",
                     IntegrationStatusRegistry.Status.NOT_INSTALLED, "Using native boards and UI");
+        } else if (!ttcBridge.isConfigEnabled()) {
+            statuses.record("table_top_craft", "Table Top Craft",
+                    IntegrationStatusRegistry.Status.DISABLED_BY_CONFIG, ttcBridge.diagnosticSummary());
+        } else if (ttcBridge.isAvailable()) {
+            var chessCap = ttcBridge.capabilityFor(new ResourceLocation("mcaactivities", "chess"));
+            var c4Cap = ttcBridge.capabilityFor(new ResourceLocation("mcaactivities", "connect_four"));
+            var tttCap = ttcBridge.capabilityFor(new ResourceLocation("mcaactivities", "tic_tac_toe"));
+            boolean allOperational = chessCap == dev.otectus.mcaactivities.api.TabletopBoardBridge.CapabilityState.OPERATIONAL
+                    && c4Cap == dev.otectus.mcaactivities.api.TabletopBoardBridge.CapabilityState.OPERATIONAL
+                    && tttCap == dev.otectus.mcaactivities.api.TabletopBoardBridge.CapabilityState.OPERATIONAL;
+            statuses.record("table_top_craft", "Table Top Craft",
+                    allOperational ? IntegrationStatusRegistry.Status.ACTIVE : IntegrationStatusRegistry.Status.UNAVAILABLE_API,
+                    ttcBridge.diagnosticSummary());
+        } else {
+            statuses.record("table_top_craft", "Table Top Craft",
+                    IntegrationStatusRegistry.Status.ERROR, ttcBridge.diagnosticSummary());
         }
 
         conversationsBridge.init(statuses);

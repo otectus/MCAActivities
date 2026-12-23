@@ -162,10 +162,38 @@ public final class AutonomousRecreationScheduler {
                 level, organizer.blockPosition(), chosen.preferredLocationTypes(), 0);
         if (locOpt.isEmpty()) return false;
 
+        // Autonomous villager-vs-villager tabletop games ONLY use idle, empty boards at allowed venues!
+        if (chosen.supportsTabletopGame() && !dev.otectus.mcaactivities.core.game.TabletopGameId.TAVERN_DICE.equals(chosen.tabletopGameId())) {
+            BlockPos boardPos = new BlockPos(locOpt.get().x(), locOpt.get().y(), locOpt.get().z());
+            if (!locations.isAllowedAutonomousBoardVenue(level, boardPos)) {
+                return false;
+            }
+            net.minecraft.resources.ResourceLocation gameRl = new net.minecraft.resources.ResourceLocation(chosen.tabletopGameId());
+            for (var bridge : locations.boardBridges()) {
+                var detected = bridge.detectBoardGame(level, boardPos);
+                if (detected.isPresent() && detected.get().equals(gameRl)) {
+                    Optional<String> stateOpt = bridge.readBoardState(level, boardPos, gameRl);
+                    if (stateOpt.isPresent() && !isIdleEmptyAutonomousBoard(chosen.tabletopGameId(), stateOpt.get())) {
+                        return false; // Never claim a decorative/unfinished/custom board!
+                    }
+                    break;
+                }
+            }
+        }
+
         List<LivingEntity> group = new ArrayList<>();
         group.add(organizer);
         int desiredSize = Math.min(chosen.maxParticipants(), Math.max(chosen.minParticipants(), orgProf.getPreferredGroupSize()));
-        for (LivingEntity cand : freeNpcs) {
+        // Prefer villagers with varied interests/skills for tabletop games
+        List<LivingEntity> orderedCandidates = new ArrayList<>(freeNpcs);
+        if (chosen.supportsTabletopGame()) {
+            orderedCandidates.sort((a, b) -> {
+                double sa = preferences.getOrCreate(level, a).scoreActivity(chosen);
+                double sb = preferences.getOrCreate(level, b).scoreActivity(chosen);
+                return Double.compare(sb, sa);
+            });
+        }
+        for (LivingEntity cand : orderedCandidates) {
             if (group.size() >= desiredSize) break;
             if (cand.getUUID().equals(organizer.getUUID())) continue;
             if (!chosen.ageEligibility().isEligible(McaCompat.getAgeGroup(cand))) continue;
@@ -176,6 +204,21 @@ public final class AutonomousRecreationScheduler {
         if (group.size() < chosen.minParticipants()) return false;
 
         return activityManager.startDirectActivity(level, chosen, group, locOpt.get(), true).isPresent();
+    }
+
+    private static boolean isIdleEmptyAutonomousBoard(String gameId, String state) {
+        if (state == null || state.isBlank()) return true;
+        if (dev.otectus.mcaactivities.core.game.TabletopGameId.CHESS.equals(gameId)) {
+            return dev.otectus.mcaactivities.game.TabletopGameManager.boardStatesEquivalent(
+                    gameId, state, dev.otectus.mcaactivities.core.game.chess.ChessPosition.START_FEN);
+        }
+        if (dev.otectus.mcaactivities.core.game.TabletopGameId.CONNECT_FOUR.equals(gameId)) {
+            return dev.otectus.mcaactivities.core.game.ttc.ConnectFourMatchState.EMPTY_TTC_GAME.equals(state);
+        }
+        if (dev.otectus.mcaactivities.core.game.TabletopGameId.TIC_TAC_TOE.equals(gameId)) {
+            return dev.otectus.mcaactivities.core.game.ttc.TicTacToeMatchState.EMPTY_TTC_GAME.equals(state);
+        }
+        return true;
     }
 
     private boolean isAutonomousCandidate(ServerLevel level, LivingEntity npc) {

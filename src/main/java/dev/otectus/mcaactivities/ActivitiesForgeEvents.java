@@ -3,6 +3,7 @@ package dev.otectus.mcaactivities;
 import dev.otectus.mcaactivities.command.ActivitiesCommand;
 import dev.otectus.mcaactivities.compat.mca.McaCompat;
 import dev.otectus.mcaactivities.compat.tabletopcraft.TableTopCraftInteractionHandler;
+import dev.otectus.mcaactivities.game.BoardReservationService;
 import dev.otectus.mcaactivities.persistence.ActivitiesSavedData;
 import dev.otectus.mcaactivities.registry.ModBlocks;
 import dev.otectus.mcaactivities.registry.ModItems;
@@ -23,6 +24,9 @@ import net.minecraftforge.event.entity.player.ItemFishedEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.event.level.ChunkEvent;
+import net.minecraftforge.event.level.ExplosionEvent;
+import net.minecraftforge.event.level.PistonEvent;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
@@ -30,7 +34,8 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 /**
- * Forge event-bus subscriber wiring world lifecycle, interactions, safety interruptions, and commands.
+ * Forge event-bus subscriber wiring world lifecycle, interactions, safety interruptions,
+ * physical board protection/removal hooks, chunk unload pauses, and commands.
  */
 public final class ActivitiesForgeEvents {
     private final ActivitiesRuntime runtime;
@@ -150,18 +155,29 @@ public final class ActivitiesForgeEvents {
         return runtime.compatHub().maySocialize(npc, player);
     }
 
-    @SubscribeEvent
+    /**
+     * Runs at LOW priority so protection mods may cancel first; intercepts ONLY reserved boards/clocks
+     * and explicit Activity Journal clicks on idle TTC boards while preserving all native TTC free play.
+     */
+    @SubscribeEvent(priority = EventPriority.LOW)
     public void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
-        if (event.getLevel().isClientSide || event.getHand() != InteractionHand.MAIN_HAND) {
+        if (event.isCanceled() || event.getLevel().isClientSide) {
             return;
         }
-        if (event.getEntity() instanceof ServerPlayer sp && sp.isShiftKeyDown()) {
-            InteractionResult res = TableTopCraftInteractionHandler.tryHandleShiftClickBoard(
-                    sp, event.getPos(), runtime.ttcBridge(), runtime.tabletopGames());
-            if (res.consumesAction()) {
-                event.setCanceled(true);
-                event.setCancellationResult(res);
-            }
+        if (!(event.getEntity() instanceof ServerPlayer sp)) {
+            return;
+        }
+        InteractionResult res = TableTopCraftInteractionHandler.handleRightClickBlock(
+                sp,
+                event.getPos(),
+                event.getFace(),
+                event.getHitVec().getLocation(),
+                event.getHand(),
+                runtime.ttcBridge(),
+                runtime.tabletopGames());
+        if (res.consumesAction()) {
+            event.setCanceled(true);
+            event.setCancellationResult(res);
         }
     }
 
@@ -189,9 +205,10 @@ public final class ActivitiesForgeEvents {
                 runtime.activityManager().withdrawParticipant(sl.getServer(), act.getInstanceId(), le.getUUID(), "participant_died"));
     }
 
-    @SubscribeEvent
+    /** Runs at LOWEST priority so canceled block breaks (protection plugins/mods) NEVER disrupt an active match. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onBlockBreak(BlockEvent.BreakEvent event) {
-        if (!(event.getLevel() instanceof ServerLevel sl)) return;
+        if (event.isCanceled() || !(event.getLevel() instanceof ServerLevel sl)) return;
         BlockPos pos = event.getPos();
         if (event.getState().is(ModBlocks.ACTIVITY_MARKER.get())) {
             ActivitiesSavedData data = ActivitiesSavedData.get(sl.getServer());
@@ -199,8 +216,49 @@ public final class ActivitiesForgeEvents {
             data.setDirty();
             runtime.locations().invalidateCache();
         }
-        if (runtime.ttcBridge().detectBoardGame(sl, pos).isPresent()) {
+        BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(sl, pos);
+        if (runtime.tabletopGames().reservations().isBoardReserved(key)
+                || runtime.tabletopGames().reservations().isClockReserved(key)
+                || runtime.ttcBridge().detectBoardGame(sl, pos).isPresent()
+                || runtime.ttcBridge().detectClock(sl, pos)) {
             runtime.tabletopGames().onBoardBrokenOrRemoved(sl, pos, null);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onExplosionDetonate(ExplosionEvent.Detonate event) {
+        if (!(event.getLevel() instanceof ServerLevel sl)) return;
+        for (BlockPos pos : event.getAffectedBlocks()) {
+            BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(sl, pos);
+            if (runtime.tabletopGames().reservations().isBoardReserved(key)
+                    || runtime.tabletopGames().reservations().isClockReserved(key)) {
+                runtime.tabletopGames().onBoardBrokenOrRemoved(sl, pos, null);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onPistonPre(PistonEvent.Pre event) {
+        if (!(event.getLevel() instanceof ServerLevel sl)) return;
+        BlockPos target = event.getFaceOffsetPos();
+        BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(sl, target);
+        if (runtime.tabletopGames().reservations().isBoardReserved(key)
+                || runtime.tabletopGames().reservations().isClockReserved(key)) {
+            runtime.tabletopGames().onBoardBrokenOrRemoved(sl, target, null);
+        }
+    }
+
+    @SubscribeEvent
+    public void onChunkUnload(ChunkEvent.Unload event) {
+        if (!(event.getLevel() instanceof ServerLevel sl)) return;
+        var chunkPos = event.getChunk().getPos();
+        runtime.tabletopGames().onChunkUnloaded(sl, chunkPos.x, chunkPos.z);
+    }
+
+    @SubscribeEvent
+    public void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            runtime.tabletopGames().syncReservationsToPlayer(sp);
         }
     }
 
@@ -215,6 +273,7 @@ public final class ActivitiesForgeEvents {
     public void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer sp) {
             runtime.activityManager().leaveOrWithdrawPlayer(sp, "changed_dimension");
+            runtime.tabletopGames().syncReservationsToPlayer(sp);
         }
     }
 }

@@ -107,6 +107,7 @@ public final class ActivitiesRuntime implements
         this.reloadListener = new ActivitiesDataReloadListener(registry, this::handleDefinitionReloadImpact);
 
         activityManager.setHooks(socialConsequences, tabletopGames, this);
+        tabletopGames.setDependencies(registry, invitations);
         autonomy.setEcosystem(this);
 
         tabletopGames.setGameEventHook(new TabletopGameManager.GameEventHook() {
@@ -154,6 +155,7 @@ public final class ActivitiesRuntime implements
     public void onServerStarted(MinecraftServer server) {
         this.currentServer = server;
         activityManager.onServerStarted(server);
+        tabletopGames.onServerStarted(server);
     }
 
     public void onServerStopping(MinecraftServer server) {
@@ -318,7 +320,8 @@ public final class ActivitiesRuntime implements
         }
         switch (pkt.action()) {
             case SEND -> activityManager.proposePlayerInvite(
-                    player, pkt.targetNpcId(), pkt.activityId(), pkt.usePlayerLocation(), pkt.extraParticipants());
+                    player, pkt.targetNpcId(), pkt.activityId(), pkt.usePlayerLocation(),
+                    pkt.extraParticipants(), pkt.sidePreference(), pkt.difficultyOverride());
             case ACCEPT -> {
                 if (invitations.acceptInvitation(level, pkt.invitationId(), player.getUUID())) {
                     var inv = ActivitiesSavedData.get(player.server).invitations().get(pkt.invitationId());
@@ -352,7 +355,20 @@ public final class ActivitiesRuntime implements
                     player.displayClientMessage(Component.translatable("msg.mcaactivities.no_nearby_npc"), true);
                 }
             }
+            case OPEN_BOARD_CHALLENGE -> {
+                if (pkt.hasBlockPos()) {
+                    tabletopGames.openBoardChallengeScreen(player, pkt.blockPos());
+                }
+            }
+            case OPEN_ACTIVE_BOARD_SCREEN, QUICK_REMATCH, QUICK_RESIGN,
+                    QUICK_DRAW_OFFER, QUICK_DRAW_CLAIM, CONTINUE_UNTIMED_CLOCK ->
+                    tabletopGames.handleQuickControl(player, pkt.targetUuid(), pkt.action());
         }
+    }
+
+    @Override
+    public void handleBoardChallenge(ServerPlayer player, dev.otectus.mcaactivities.network.packets.C2SBoardChallengePacket pkt) {
+        tabletopGames.handleBoardChallenge(player, pkt);
     }
 
     // --- ActivityServices.EcosystemView ---

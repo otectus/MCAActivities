@@ -7,13 +7,17 @@ import dev.otectus.mcaactivities.block.entity.ChessboardBlockEntity;
 import dev.otectus.mcaactivities.compat.IntegrationStatusRegistry;
 import dev.otectus.mcaactivities.core.game.GameActionResult;
 import dev.otectus.mcaactivities.core.game.GameStatus;
+import dev.otectus.mcaactivities.core.game.TabletopGameId;
 import dev.otectus.mcaactivities.core.game.chess.ChessMatchState;
 import dev.otectus.mcaactivities.core.game.chess.Square;
 import dev.otectus.mcaactivities.core.game.dice.TavernDiceMatchState;
+import dev.otectus.mcaactivities.core.game.ttc.ConnectFourMatchState;
+import dev.otectus.mcaactivities.core.game.ttc.TicTacToeMatchState;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityDefinitionSpec;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityInstanceState;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityLifecycleState;
 import dev.otectus.mcaactivities.core.lifecycle.LocationAnchorSnapshot;
+import dev.otectus.mcaactivities.game.BoardReservationService;
 import dev.otectus.mcaactivities.persistence.ActivitiesSavedData;
 import dev.otectus.mcaactivities.registry.ModBlocks;
 import dev.otectus.mcaactivities.registry.ModEntities;
@@ -286,6 +290,136 @@ public final class ActivitiesGameTests {
                             || entry.status() == IntegrationStatusRegistry.Status.DISABLED_BY_CONFIG,
                     "Unexpected standalone status for " + optId + ": " + entry.status());
         }
+        h.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 40)
+    public static void boardReservationOriginAndDimensionIsolation(GameTestHelper h) {
+        BoardReservationService svc = McaActivitiesMod.runtime().tabletopGames().reservations();
+        BoardReservationService.BoardKey overworldOrigin = BoardReservationService.BoardKey.of("minecraft:overworld", BlockPos.ZERO);
+        BoardReservationService.BoardKey netherOrigin = BoardReservationService.BoardKey.of("minecraft:the_nether", BlockPos.ZERO);
+        UUID ownerA = UUID.randomUUID();
+        UUID oppA = UUID.randomUUID();
+        UUID matchA = UUID.randomUUID();
+        UUID ownerB = UUID.randomUUID();
+        UUID oppB = UUID.randomUUID();
+        UUID matchB = UUID.randomUUID();
+
+        try {
+            var resA = svc.reserve(overworldOrigin, TabletopGameId.CHESS, "native", "test:board",
+                    BoardReservationService.Kind.ACTIVE_MATCH, ownerA, null, matchA,
+                    java.util.Set.of(ownerA, oppA), h.getLevel().getGameTime(), 0L, null, 0L);
+            check(resA.success(), "Failed to reserve BlockPos.ZERO in overworld");
+
+            // Same dimension + BlockPos.ZERO must reject a second claimant
+            var dup = svc.reserve(overworldOrigin, TabletopGameId.CHESS, "native", "test:board",
+                    BoardReservationService.Kind.ACTIVE_MATCH, ownerB, null, UUID.randomUUID(),
+                    java.util.Set.of(ownerB, oppB), h.getLevel().getGameTime(), 0L, null, 0L);
+            check(!dup.success(), "Duplicate reservation on reserved BlockPos.ZERO should have been rejected");
+
+            // Exact same BlockPos.ZERO in another dimension must succeed independently
+            var resB = svc.reserve(netherOrigin, TabletopGameId.CONNECT_FOUR, "native", "test:board",
+                    BoardReservationService.Kind.ACTIVE_MATCH, ownerB, null, matchB,
+                    java.util.Set.of(ownerB, oppB), h.getLevel().getGameTime(), 0L, null, 0L);
+            check(resB.success(), "Dimension twin at BlockPos.ZERO in Nether must reserve independently");
+            check(svc.getByBoard(overworldOrigin).map(r -> r.matchId().equals(matchA)).orElse(false),
+                    "Overworld reservation lost after Nether reservation");
+            check(svc.getByBoard(netherOrigin).map(r -> r.matchId().equals(matchB)).orElse(false),
+                    "Nether reservation lookup failed");
+        } finally {
+            svc.releaseByMatch(matchA);
+            svc.releaseByMatch(matchB);
+        }
+        check(!svc.isBoardReserved(overworldOrigin), "Overworld BlockPos.ZERO reservation leaked after release");
+        check(!svc.isBoardReserved(netherOrigin), "Nether BlockPos.ZERO reservation leaked after release");
+        h.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 60)
+    public static void connectFourAndTicTacToeLifecycleCompletionAndCleanup(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        ActivitiesRuntime runtime = McaActivitiesMod.runtime();
+        ActivitiesSavedData data = ActivitiesSavedData.get(server);
+
+        BlockPos c4Rel = new BlockPos(2, 2, 2);
+        BlockPos tttRel = new BlockPos(4, 2, 2);
+        h.setBlock(new BlockPos(2, 1, 2), Blocks.OAK_PLANKS);
+        h.setBlock(new BlockPos(4, 1, 2), Blocks.OAK_PLANKS);
+        h.setBlock(c4Rel, ModBlocks.GAME_TABLE.get());
+        h.setBlock(tttRel, ModBlocks.GAME_TABLE.get());
+        BlockPos c4Abs = h.absolutePos(c4Rel);
+        BlockPos tttAbs = h.absolutePos(tttRel);
+
+        Villager npcOne = EntityType.VILLAGER.create(level);
+        Villager npcTwo = EntityType.VILLAGER.create(level);
+        check(npcOne != null && npcTwo != null, "Failed to create test villagers");
+        npcOne.moveTo(c4Abs.getX() + 1.5, c4Abs.getY(), c4Abs.getZ() + 0.5, 0f, 0f);
+        npcTwo.moveTo(c4Abs.getX() - 0.5, c4Abs.getY(), c4Abs.getZ() + 0.5, 0f, 0f);
+        level.addFreshEntity(npcOne);
+        level.addFreshEntity(npcTwo);
+
+        // 1. Connect Four stacked-disc order [1, 0, 0] and clean board-break release
+        ActivityDefinitionSpec c4Spec = runtime.registry().get("mcaactivities:connect_four").orElseThrow();
+        LocationAnchorSnapshot c4Anchor = new LocationAnchorSnapshot(
+                level.dimension().location().toString(), c4Abs.getX(), c4Abs.getY(), c4Abs.getZ(),
+                "connect_four", "mcaactivities:game_table", List.of(), "Game Table", "");
+        ActivityInstanceState c4Inst = runtime.activityManager()
+                .startDirectActivity(level, c4Spec, List.of(npcOne, npcTwo), c4Anchor, true)
+                .orElseThrow(() -> new GameTestAssertException("Failed to start Connect Four activity"));
+        UUID c4MatchId = runtime.tabletopGames().startMatchForActivity(level, c4Spec, c4Inst, c4Abs)
+                .orElseThrow(() -> new GameTestAssertException("Failed to start Connect Four match"));
+        ConnectFourMatchState c4 = data.connectFourMatches().get(c4MatchId);
+        check(c4 != null && c4.getStatus() == GameStatus.ACTIVE, "Connect Four match inactive");
+
+        UUID p1 = c4.getPlayerOneId();
+        UUID p2 = c4.getPlayerTwoId();
+        UUID outsider = UUID.randomUUID();
+        c4.addSpectator(outsider);
+        check(!c4.dropPiece(outsider, 3, c4.getRevision()).accepted(), "Spectator must not drop pieces");
+        check(c4.dropPiece(p1, 1, c4.getRevision()).accepted(), "Drop 1 failed");
+        check(c4.dropPiece(p2, 0, c4.getRevision()).accepted(), "Drop 2 failed");
+        check(c4.dropPiece(p1, 0, c4.getRevision()).accepted(), "Drop 3 failed");
+        check("ig----/g-----/------/------/------/------/------".equals(c4.toTtcGameString()),
+                "T3 stacked disc order mismatch: " + c4.toTtcGameString());
+
+        h.setBlock(c4Rel, Blocks.AIR);
+        runtime.tabletopGames().onBoardBrokenOrRemoved(level, c4Abs, c4MatchId);
+        check(c4.getStatus().isTerminal(), "Breaking Connect Four board must terminate match");
+        check(!runtime.tabletopGames().reservations().isBoardReserved(BoardReservationService.BoardKey.of(level, c4Abs)),
+                "Board reservation must be released after Connect Four board break");
+        runtime.activityManager().cancelActivity(server, c4Inst.getInstanceId(), "test_cleanup");
+
+        // 2. Tic-Tac-Toe 5-move victory records exact moveCount == 5 (not 9)
+        ActivityDefinitionSpec tttSpec = runtime.registry().get("mcaactivities:tic_tac_toe").orElseThrow();
+        LocationAnchorSnapshot tttAnchor = new LocationAnchorSnapshot(
+                level.dimension().location().toString(), tttAbs.getX(), tttAbs.getY(), tttAbs.getZ(),
+                "tic_tac_toe", "mcaactivities:game_table", List.of(), "Game Table", "");
+        ActivityInstanceState tttInst = runtime.activityManager()
+                .startDirectActivity(level, tttSpec, List.of(npcOne, npcTwo), tttAnchor, true)
+                .orElseThrow(() -> new GameTestAssertException("Failed to start Tic-Tac-Toe activity"));
+        UUID tttMatchId = runtime.tabletopGames().startMatchForActivity(level, tttSpec, tttInst, tttAbs)
+                .orElseThrow(() -> new GameTestAssertException("Failed to start Tic-Tac-Toe match"));
+        TicTacToeMatchState ttt = data.ticTacToeMatches().get(tttMatchId);
+        check(ttt != null && ttt.getStatus() == GameStatus.ACTIVE, "Tic-Tac-Toe match inactive");
+
+        UUID xId = ttt.getPlayerOneId();
+        UUID oId = ttt.getPlayerTwoId();
+        check(ttt.playCell(xId, 0, ttt.getRevision()).accepted(), "TTT move 1 failed");
+        check(ttt.playCell(oId, 3, ttt.getRevision()).accepted(), "TTT move 2 failed");
+        check(ttt.playCell(xId, 1, ttt.getRevision()).accepted(), "TTT move 3 failed");
+        check(ttt.playCell(oId, 4, ttt.getRevision()).accepted(), "TTT move 4 failed");
+        check(ttt.playCell(xId, 2, ttt.getRevision()).accepted(), "TTT move 5 winning move failed");
+        check(ttt.getStatus() == GameStatus.COMPLETED, "TTT should be COMPLETED on top row");
+        check(xId.equals(ttt.getWinnerId()), "TTT winner mismatch");
+        check(ttt.getMoveCount() == 5, "Expected exact moveCount=5, got " + ttt.getMoveCount());
+
+        runtime.tabletopGames().recoverSingleMatch(server, tttMatchId);
+        check(!runtime.tabletopGames().reservations().isBoardReserved(BoardReservationService.BoardKey.of(level, tttAbs)),
+                "Operator targeted recovery must release Tic-Tac-Toe reservation");
+        runtime.activityManager().cancelActivity(server, tttInst.getInstanceId(), "test_cleanup");
+        npcOne.discard();
+        npcTwo.discard();
         h.succeed();
     }
 }

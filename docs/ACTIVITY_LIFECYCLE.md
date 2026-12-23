@@ -6,52 +6,58 @@ Every live activity tracked by `ActivityManager` uses an `ActivityInstanceState`
 
 | # | `ActivityLifecycleState` | Meaning & Runtime Behavior |
 | :---: | :--- | :--- |
-| 1 | `DISCOVERED` | Opportunity identified via player selection, NPC proposal, or autonomous scheduler |
+| 1 | `DISCOVERED` | Opportunity identified via villager picker, `BoardChallengeScreen`, NPC proposal, or autonomous scheduler |
 | 2 | `INVITED` | `InvitationRecord` dispatched with open targets (`PENDING` / `POSTPONED`) |
-| 3 | `ACCEPTED` | Target(s) committed; checked against commitments & eligibility |
+| 3 | `ACCEPTED` | Target(s) committed after re-checking eligibility, board fingerprint, availability, and distance |
 | 4 | `SCHEDULED` | Deferred activity held until `scheduledStartTick` with reminder eligibility |
-| 5 | `LOCATION_SELECTED` | Validated loaded `LocationAnchorSnapshot` locked and marked occupied |
-| 6 | `PREPARING` | Participants bound, optional equipment checked (e.g., rods / food), NPC seat indices assigned |
-| 7 | `TRAVELING` | NPCs walk toward anchor (`ActivityNpcController`); skips/bails out on inaccessible targets after timeout |
-| 8 | `INITIATING` | Participants arrived within assembly window; spawns `SeatEntity` or initiates linked tabletop game match |
-| 9 | `ACTIVE` | Active recreation, contextual dialogue, optional eating/fishing/storytelling, or board turn ticks |
-| 10 | `COMPLETING` | Normal duration reached or linked game finished (`ActivityOutcome.COMPLETED` / `INTERRUPTED` / `WITHDRAWN`) |
-| 11 | `CONSEQUENCES_APPLIED` | `SocialConsequenceCalculator` evaluated once per `instanceId` (idempotency guard in `ActivitiesSavedData`) |
-| 12 | `CLOSED` | Entities released, temporary props cleared, seat entities discarded, occupancy freed, persisted history archived |
+| 5 | `LOCATION_SELECTED` | Validated loaded `LocationAnchorSnapshot` reserved atomically via `BoardReservationService` |
+| 6 | `PREPARING` | Participants bound, optional equipment checked (e.g., rods / food), opposite-side seats/standing spots computed |
+| 7 | `TRAVELING` | NPCs walk toward anchor (`ActivityNpcController`); falls back to safe standing spots if a seat disappears, cancels cleanly on blocked access |
+| 8 | `INITIATING` | Both participants assembled at the table; villager acknowledges arrival, `TabletopGameManager` creates the bound match (canceling cleanly if match creation fails) |
+| 9 | `ACTIVE` | Active recreation, contextual dialogue, optional eating/fishing/storytelling, or server-authoritative board turns & optional paired clock ticks |
+| 10 | `COMPLETING` | Normal duration reached or linked game finished via unified `finalizeMatch` (`COMPLETED` / `INTERRUPTED` / `WITHDRAWN`) |
+| 11 | `CONSEQUENCES_APPLIED` | `SocialConsequenceCalculator` and `NpcGameProfile` progression evaluated once per match/activity ID (deduplicated in `ActivitiesSavedData`) |
+| 12 | `CLOSED` | Entities released, temporary props/seats cleared, board & clock reservations released, history archived |
 
 ### Distinct Outcomes (`ActivityOutcome`)
 
 `ActivityLifecycleMachine` distinguishes outcomes so casual interruptions never mimic failed quests:
 - `COMPLETED` *(terminal, positive)*
-- `INTERRUPTED` *(terminal, neutral/negative if danger; applies partial reward only if `activeTicks >= minMeaningfulTicks`)*
-- `WITHDRAWN` *(terminal when roster drops below `minParticipants`; zero rewards if withdrawn early)*
+- `INTERRUPTED` *(terminal; immediately frees endangered NPCs on combat/damage/panic/order takeover; applies partial reward only if `activeTicks >= minMeaningfulTicks`)*
+- `WITHDRAWN` *(terminal when roster drops below `minParticipants` or player walks away past grace period; zero rewards if withdrawn early)*
 - `CANCELED` *(terminal, zero reward)*
 - `EXPIRED` *(terminal when invitation or assembly window elapses, zero reward)*
 - `FAILED` *(terminal, zero reward)*
 - `POSTPONED` *(non-terminal deferral back to `SCHEDULED`)*
 
-## 2. Invitation System & Flexibility
+## 2. Bidirectional Invitation System & Flexibility
 
-- **Player-Initiated**: Shift + Right-Click an MCA villager (or press `V` while targeting them) opens `ActivitySelectionScreen`. Shows qualitative personality tags, already-discovered interests, per-activity eligibility checks, real failure/deferral translation reasons (work, affinity, relationship, weather, time of day), optional current-location override, and optional extra guest selection for group activities.
-- **NPC-Initiated (`AutonomousRecreationScheduler`)**: Periodically proposes activities to online players within range when idle (never interrupting players in active activities, combat, recent hurt state, or active Conversations dialogues) using weighted preference + familiarity selection.
-- **Decline Grace**: Declining a casual invitation carries **zero** friendship/heart penalty (`SocialConsequenceCalculator.SocialDelta.NONE`).
+- **From Villager**: **Shift + Right-Click** an MCA villager (empty hand or Activity Journal) or press **`V`** targeting them to open `ActivitySelectionScreen`. Shows qualitative personality tags, discovered interests, eligibility checks, clear refusal/deferral reasons, skill tiers, and group guest selection.
+- **From Placed Board (No Crafted Item Required)**: Aim at an idle Table Top Craft board and press **`V`** (or right-click with an **Activity Journal**) to open `BoardChallengeScreen`, showing nearby villagers with distance, game skill, refusal reasons, side choice (First / Second / Random), optional server-capped difficulty override, nearby idle chess clock pairing, Use Position vs confirmed Reset & Start on non-empty boards, and explicit Practice mode (no social credit).
+- **NPC-Initiated (`AutonomousRecreationScheduler`)**: Periodically proposes activities to online players when idle (never interrupting players in activities, combat, or active dialogue) and schedules villager-vs-villager games only on opted-in idle boards matching `autonomousVenuePolicy`.
+- **Decline Grace & Player Order Priority**: Declining an invitation carries zero heart penalty; giving a villager an MCA Follow, Stay, Go Home, or Chore order immediately releases them from any activity (`PlayerOrderWatch`).
 
 ## 3. Anti-Spam & Consequence Safeguards
 
-In [`SocialConsequenceCalculator.java`](../common-core/src/main/java/dev/otectus/mcaactivities/core/lifecycle/SocialConsequenceCalculator.java):
-- **Minimum Meaningful Duration**: Early cancellation (`WITHDRAWN`) before `spec.minMeaningfulTicks()` produces zero hearts/mood/warmth/memories unless a tabletop game legitimately finished (`gameCompletedFairly`).
-- **Daily Repetition Damping & Hard Cap**: Per `(player, npc, worldDay)` session count in `ActivitiesSavedData.pairDailyCounts()` applies multipliers `1.0` -> `0.5` -> `0.2` -> `0.0` (capped at `3` rewarded sessions/pair/day by default via `maxDailyRewardedSessionsPerPair`), preventing start-stop heart farming.
-- **Memory Consolidation**: Significant first-time activities (`priorTotal == 0`) or scores `>= memorySignificanceThreshold` (`0.55`) generate shared experience memories; repeated `>= 2` times are flagged `shouldConsolidateRecurring = true` to avoid duplicate memory spam.
-- **Single Application Guarantee**: `ActivitiesSavedData.markConsequenceApplied(instanceId)` ensures outcome consequences fire at most once across reloads and reconnects.
+In [`SocialConsequenceCalculator.java`](../common-core/src/main/java/dev/otectus/mcaactivities/core/lifecycle/SocialConsequenceCalculator.java) and [`NpcGameProfile.java`](../common-core/src/main/java/dev/otectus/mcaactivities/core/game/NpcGameProfile.java):
+- **Minimum Meaningful Duration & Moves**: Early withdrawal, immediate resignation, practice matches, custom board setups, spectators, and admin recovery produce zero social hearts and zero NPC game XP.
+- **Daily Repetition Damping & Hard Cap**: Per `(player, npc, worldDay)` session count in `ActivitiesSavedData.pairDailyCounts()` applies damping `1.0` -> `0.5` -> `0.2` -> `0.0` (capped at `3` rewarded sessions/pair/day via `maxDailyRewardedSessionsPerPair`).
+- **Memory Consolidation**: Significant first-time activities (`priorTotal == 0`) or scores `>= memorySignificanceThreshold` (`0.55`) generate shared experience memories; repeated `>= 2` times are consolidated.
+- **Single Application Guarantee**: `ActivitiesSavedData.markConsequenceApplied(instanceId)` and `markMatchSettled(matchId)` guarantee consequences, journal history, and XP fire at most once across restarts and rematches.
 
-## 4. Persistence Policies & Restart Recovery
+## 4. Schema v2 Persistence, 0.1.0 Migration & Restart Recovery
 
 Each `ActivityDefinitionSpec` defines an explicit `PersistencePolicy`, evaluated on server start by `ActivityLifecycleMachine.evaluateRecovery(...)`:
 
 | `PersistencePolicy` | World Restart Behavior | Used For |
 | :--- | :--- | :--- |
-| `RESUME` | Re-attaches if definition, world anchor & required participants still exist; else cancels cleanly | `chess`, `tavern_dice`, `connect_four`, `tic_tac_toe` |
+| `RESUME` | Rebuilds reservations, reverse activity links, and timers; verifies board identity/state in its dimension on load before resuming, else cancels/releases cleanly | `chess`, `tavern_dice`, `connect_four`, `tic_tac_toe` |
 | `TERMINATE_CLEANLY` | Safely closes in-flight session without leaving immobilized NPCs or orphaned seats | All 11 casual/social/outdoor/group activities |
 | `EXPIRE_OR_CANCEL` | Cancels stale unstarted sessions whose preconditions lapsed | Incompatible reloads / missing targets |
 
-Open `InvitationRecord` entries (`PENDING`, `ACCEPTED`, `POSTPONED`), `NpcPreferenceProfile` maps, active/resumable tabletop match states (`ChessMatchState`, `TavernDiceMatchState`, `ConnectFourMatchState`, `TicTacToeMatchState`), `MatchHistoryBuffer` (rolling bounded retention), `PersistedBoardAnchor`, `PersistedMarker`, pair cooldowns, and applied consequence UUIDs persist across saves in `ActivitiesSavedData` (`SCHEMA_VERSION = 1`).
+`ActivitiesSavedData` (`SCHEMA_VERSION = 2`) persists:
+- Open `InvitationRecord` entries, `NpcPreferenceProfile`, and `NpcGameProfile` (per-game skill/XP/rivalry memory).
+- Active/resumable match states (`ChessMatchState` with `initialFen` and full UCI/SAN history for exact threefold/fivefold repetition recovery, `ConnectFourMatchState` with ordered `dropHistory`, `TicTacToeMatchState` with exact `moveCount`/`moveHistory`, `TavernDiceMatchState`).
+- `PersistedMatchMetadata` (dimension/block fingerprint, generation token, linked `activityId`, pending TTC animations/human promotions, paired chess clock state/remaining ms, pause/timeout remaining, durable `resultId` and settlement flags).
+- `MatchHistoryBuffer` (bounded summary retention with elapsed ticks, sides, and end reason), `PersistedBoardAnchor`, `PersistedMarker`, pair cooldowns, and deduplication sets. Spectators remain strictly transient.
+- **Schema v1 Migration & Corrupt Isolation**: Older Schema v1 saves rebuild reverse activity links from surviving `GameMatchId` fields, quarantine legacy `"Practice Partner"` / `"Challenger"` records as `practiceMatch = true`, and isolate corrupt FENs or illegal board states into `loadDiagnostics()` so healthy matches survive intact.

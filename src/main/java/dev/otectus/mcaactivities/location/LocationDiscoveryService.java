@@ -3,9 +3,13 @@ package dev.otectus.mcaactivities.location;
 import dev.otectus.mcaactivities.api.McaActivitiesApi;
 import dev.otectus.mcaactivities.api.TabletopBoardBridge;
 import dev.otectus.mcaactivities.compat.mca.McaCompat;
+import dev.otectus.mcaactivities.compat.tabletopcraft.TableTopCraftBoardBridge;
+import dev.otectus.mcaactivities.compat.tabletopcraft.TableTopCraftGeometry;
 import dev.otectus.mcaactivities.config.ActivitiesConfig;
+import dev.otectus.mcaactivities.core.game.TabletopGameId;
 import dev.otectus.mcaactivities.core.lifecycle.LocationAnchorSnapshot;
 import dev.otectus.mcaactivities.core.scheduling.PerformanceMetricsCollector;
+import dev.otectus.mcaactivities.game.BoardReservationService;
 import dev.otectus.mcaactivities.persistence.ActivitiesSavedData;
 import dev.otectus.mcaactivities.registry.ModBlocks;
 import net.minecraft.core.BlockPos;
@@ -33,21 +37,30 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Chunk-safe, cached, bounded-budget location discovery and validation service.
- * Never force-loads chunks and always prefers Table Top Craft boards, markers, and known village spaces
- * before falling back to lightweight vanilla heuristics.
+ *
+ * <p>Requires exact game compatibility before scoring a physical board bridge, skips reserved
+ * boards, revalidates cached boards live before returning them, and computes opposite-side
+ * seat/standing approach points for tabletop boards.
  */
 public final class LocationDiscoveryService {
     private record CacheKey(String dim, int regionX, int regionZ, String typesKey) {}
     private record CachedResult(long expiresTick, List<LocationAnchorSnapshot> locations) {}
 
+    public record ClockCandidate(BlockPos pos, TabletopBoardBridge bridge, TabletopBoardBridge.ClockSnapshot snapshot) {}
+
     private final List<McaActivitiesApi.LocationProvider> externalProviders = new CopyOnWriteArrayList<>();
     private final List<TabletopBoardBridge> boardBridges = new CopyOnWriteArrayList<>();
     private final Map<CacheKey, CachedResult> cache = new HashMap<>();
-    private final Set<BlockPos> occupiedAnchors = new HashSet<>();
+    private final Set<BoardReservationService.BoardKey> occupiedAnchors = new HashSet<>();
     private final PerformanceMetricsCollector metrics;
+    private volatile BoardReservationService reservations;
 
     public LocationDiscoveryService(PerformanceMetricsCollector metrics) {
         this.metrics = metrics;
+    }
+
+    public void setReservations(BoardReservationService reservations) {
+        this.reservations = reservations;
     }
 
     public void registerLocationProvider(McaActivitiesApi.LocationProvider provider) {
@@ -65,12 +78,28 @@ public final class LocationDiscoveryService {
         return List.copyOf(boardBridges);
     }
 
+    public void markOccupied(ServerLevel level, BlockPos pos) {
+        if (level != null && pos != null) {
+            occupiedAnchors.add(BoardReservationService.BoardKey.of(level, pos));
+        }
+    }
+
     public void markOccupied(BlockPos pos) {
-        if (pos != null) occupiedAnchors.add(pos.immutable());
+        if (pos != null) {
+            occupiedAnchors.add(BoardReservationService.BoardKey.of("minecraft:overworld", pos));
+        }
+    }
+
+    public void releaseOccupied(ServerLevel level, BlockPos pos) {
+        if (level != null && pos != null) {
+            occupiedAnchors.remove(BoardReservationService.BoardKey.of(level, pos));
+        }
     }
 
     public void releaseOccupied(BlockPos pos) {
-        if (pos != null) occupiedAnchors.remove(pos);
+        if (pos != null) {
+            occupiedAnchors.removeIf(k -> k.x() == pos.getX() && k.y() == pos.getY() && k.z() == pos.getZ());
+        }
     }
 
     public void clearOccupied() {
@@ -87,9 +116,14 @@ public final class LocationDiscoveryService {
                                                              int minSeatsNeeded) {
         List<LocationAnchorSnapshot> candidates = discoverLocations(level, origin, preferredTypes,
                 ActivitiesConfig.COMMON.activitySearchRadius.get());
+        BoardReservationService resSvc = this.reservations;
         for (LocationAnchorSnapshot loc : candidates) {
             BlockPos anchor = new BlockPos(loc.x(), loc.y(), loc.z());
-            if (!level.isLoaded(anchor) || occupiedAnchors.contains(anchor)) continue;
+            if (!level.isLoaded(anchor)) continue;
+            BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(level, anchor);
+            if (occupiedAnchors.contains(key)) continue;
+            if (resSvc != null && resSvc.isBoardReserved(key)) continue;
+            if (!revalidateBoardCandidate(level, anchor, loc)) continue;
             if (!isSafeSpot(level, anchor)) continue;
             if (minSeatsNeeded > 0 && loc.seatCoords().size() < minSeatsNeeded && !isOpenStandingAllowed(loc.locationType())) {
                 continue;
@@ -97,6 +131,165 @@ public final class LocationDiscoveryService {
             return Optional.of(loc);
         }
         return Optional.empty();
+    }
+
+    /**
+     * Revalidates a cached tabletop bridge location live so broken or replaced boards are never returned.
+     */
+    private boolean revalidateBoardCandidate(ServerLevel level, BlockPos pos, LocationAnchorSnapshot loc) {
+        if (loc == null) return false;
+        String src = loc.blockKind();
+        if ("table_top_craft".equals(src)) {
+            for (TabletopBoardBridge bridge : boardBridges) {
+                if (!bridge.bridgeId().equals(src)) continue;
+                Optional<ResourceLocation> detected = bridge.detectBoardGame(level, pos);
+                return detected.isPresent()
+                        && detected.get().getPath().equals(loc.locationType())
+                        && bridge.supportsManagedGame(detected.get());
+            }
+            return false;
+        }
+        if ("mcaactivities:chessboard".equals(src)) {
+            return level.getBlockState(pos).is(ModBlocks.CHESSBOARD.get());
+        }
+        if ("mcaactivities:game_table".equals(src)) {
+            return level.getBlockState(pos).is(ModBlocks.GAME_TABLE.get());
+        }
+        return true;
+    }
+
+    /**
+     * Exact game-compatibility check for a physical bridge board.
+     * Prevents a Connect Four or Tic-Tac-Toe board from scoring for Chess/Tavern Dice or vice versa.
+     */
+    public static boolean bridgeGameMatchesDesired(ResourceLocation detectedGame, Set<String> desiredTypes) {
+        if (detectedGame == null) return false;
+        if (desiredTypes == null || desiredTypes.isEmpty()) return true;
+        String path = detectedGame.getPath();
+        if ("chess".equals(path)) {
+            return desiredTypes.contains("chess") || desiredTypes.contains("chessboard");
+        }
+        if ("connect_four".equals(path)) {
+            return desiredTypes.contains("connect_four");
+        }
+        if ("tic_tac_toe".equals(path)) {
+            return desiredTypes.contains("tic_tac_toe");
+        }
+        return desiredTypes.contains(path) || desiredTypes.contains(detectedGame.toString());
+    }
+
+    /** Finds nearby physical chess clocks within {@code radius} blocks of {@code boardPos} in loaded chunks. */
+    public List<ClockCandidate> findNearbyClocks(ServerLevel level, BlockPos boardPos, int radius) {
+        if (level == null || boardPos == null || !level.isLoaded(boardPos)) return List.of();
+        int r = Math.max(1, Math.min(6, radius));
+        List<ClockCandidate> found = new ArrayList<>();
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    BlockPos p = boardPos.offset(dx, dy, dz);
+                    if (!level.isLoaded(p)) continue;
+                    for (TabletopBoardBridge bridge : boardBridges) {
+                        if (bridge.detectClock(level, p)) {
+                            bridge.readClock(level, p).ifPresent(snap -> found.add(new ClockCandidate(p.immutable(), bridge, snap)));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        found.sort(Comparator.comparingDouble(c -> c.pos().distSqr(boardPos)));
+        return found;
+    }
+
+    /**
+     * Finds two opposite-side approach points (preferring real usable seats, falling back to collision-safe
+     * standing positions) aligned with the board's horizontal facing so participants sit across from one another.
+     */
+    public List<LocationAnchorSnapshot.BlockCoord> findTabletopApproachSpots(ServerLevel level, BlockPos boardPos) {
+        List<LocationAnchorSnapshot.BlockCoord> out = new ArrayList<>(2);
+        if (level == null || boardPos == null || !level.isLoaded(boardPos)) return out;
+        Direction facing = TableTopCraftBoardBridge.extractHorizontalFacing(level.getBlockState(boardPos));
+        Direction[] sides = TableTopCraftGeometry.seatSides(facing); // [0]=White/P1, [1]=Black/P2
+
+        for (Direction side : sides) {
+            LocationAnchorSnapshot.BlockCoord spot = findBestSpotOnSide(level, boardPos, side);
+            if (spot != null) {
+                out.add(spot);
+            }
+        }
+        // Fallback to perpendicular sides if an opposite side is completely walled off
+        if (out.size() < 2) {
+            for (Direction alt : new Direction[]{facing.getClockWise(), facing.getCounterClockWise()}) {
+                if (out.size() >= 2) break;
+                LocationAnchorSnapshot.BlockCoord spot = findBestSpotOnSide(level, boardPos, alt);
+                if (spot != null) out.add(spot);
+            }
+        }
+        return out;
+    }
+
+    private LocationAnchorSnapshot.BlockCoord findBestSpotOnSide(ServerLevel level, BlockPos boardPos, Direction side) {
+        // 1. Prefer an actual seat (stair/slab/picnic) 1-2 blocks out on that side
+        for (int dist = 1; dist <= 2; dist++) {
+            for (int dy = 0; dy >= -1; dy--) {
+                BlockPos cand = boardPos.relative(side, dist).offset(0, dy, 0);
+                if (!level.isLoaded(cand)) continue;
+                BlockState st = level.getBlockState(cand);
+                if (isSeatableBlock(st) && hasHeadroom(level, cand.above())) {
+                    return new LocationAnchorSnapshot.BlockCoord(cand.getX(), cand.getY(), cand.getZ(), yawToward(cand, boardPos));
+                }
+            }
+        }
+        // 2. Fallback to collision-safe standing tile 1-2 blocks out on that side
+        for (int dist = 1; dist <= 2; dist++) {
+            for (int dy = 0; dy >= -1; dy--) {
+                BlockPos cand = boardPos.relative(side, dist).offset(0, dy, 0);
+                if (!level.isLoaded(cand) || !level.isLoaded(cand.below())) continue;
+                BlockState floor = level.getBlockState(cand.below());
+                if (floor.isSolid() && !floor.is(Blocks.MAGMA_BLOCK) && !floor.is(Blocks.CACTUS)
+                        && hasHeadroom(level, cand)) {
+                    return new LocationAnchorSnapshot.BlockCoord(cand.getX(), cand.getY(), cand.getZ(), yawToward(cand, boardPos));
+                }
+            }
+        }
+        return null;
+    }
+
+    /** True if {@code boardPos} is in an allowed autonomous venue according to server policy. */
+    public boolean isAllowedAutonomousBoardVenue(ServerLevel level, BlockPos boardPos) {
+        String policy = "DESIGNATED_VENUES";
+        try {
+            policy = ActivitiesConfig.COMMON.autonomousVenuePolicy.get();
+        } catch (IllegalStateException ignored) {
+        }
+        if ("ANY_IDLE".equals(policy)) return true;
+
+        String dim = level.dimension().location().toString();
+        ActivitiesSavedData data = ActivitiesSavedData.get(level.getServer());
+        for (ActivitiesSavedData.PersistedMarker m : data.markers().values()) {
+            if (!m.dimensionId().equals(dim)) continue;
+            BlockPos mp = new BlockPos(m.x(), m.y(), m.z());
+            int rad = Math.max(4, m.radius());
+            if (mp.distSqr(boardPos) <= (double) rad * rad) {
+                return true;
+            }
+        }
+        if ("MARKED_ONLY".equals(policy)) {
+            return false;
+        }
+        // DESIGNATED_VENUES: allow markers OR MCA village tavern/inn/library/town_center buildings
+        Optional<McaCompat.McaVillageView> village = McaCompat.findNearestVillage(level, boardPos, 48);
+        if (village.isPresent()) {
+            for (McaCompat.McaBuildingView b : village.get().buildings()) {
+                String mapped = mapMcaBuildingType(b.type());
+                if (("tavern".equals(mapped) || "library".equals(mapped) || "village_square".equals(mapped))
+                        && b.center().distSqr(boardPos) <= 16.0 * 16.0) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public List<LocationAnchorSnapshot> discoverLocations(ServerLevel level, BlockPos origin,
@@ -122,7 +315,7 @@ public final class LocationDiscoveryService {
                 .map(v -> "mca:" + v.id())
                 .orElse("");
 
-        // 1. External API providers & Table Top Craft bridges (highest priority for matching board types)
+        // 1. External API providers
         for (McaActivitiesApi.LocationProvider provider : externalProviders) {
             try {
                 for (McaActivitiesApi.ActivityLocationMatch m : provider.findLocations(level, origin, r, desiredSet)) {
@@ -151,7 +344,7 @@ public final class LocationDiscoveryService {
             }
         }
 
-        // 3. MCA Village buildings (inn -> tavern/dining, library, town_center -> village_square, house -> home)
+        // 3. MCA Village buildings
         McaCompat.findNearestVillage(level, origin, r).ifPresent(v -> {
             for (McaCompat.McaBuildingView b : v.buildings()) {
                 if (!level.isLoaded(b.center())) continue;
@@ -168,7 +361,7 @@ public final class LocationDiscoveryService {
         // 4. Bounded local block scan (checks loaded chunks only, strict step/radius cap)
         scanLocalBlocks(level, origin, Math.min(24, r), desiredSet, dim, settlementId, scored);
 
-        // 5. Fallback scenic / open-ground spot near origin for walks, picnics, or quiet time
+        // 5. Fallback scenic / open-ground spot
         if (scored.isEmpty() && (desiredSet.contains("scenic_overlook") || desiredSet.contains("garden")
                 || desiredSet.contains("picnic") || desiredSet.contains("walk_path") || desiredSet.isEmpty())) {
             BlockPos safe = findSafeNearbyGround(level, origin, 6);
@@ -227,22 +420,31 @@ public final class LocationDiscoveryService {
                         BlockState st = level.getBlockState(pos);
                         if (st.isAir()) continue;
 
-                        // Table Top Craft / Bridge boards
+                        // Table Top Craft / Bridge boards: STRICT exact game compatibility!
                         for (TabletopBoardBridge bridge : boardBridges) {
                             Optional<ResourceLocation> g = bridge.detectBoardGame(level, pos);
-                            if (g.isPresent() && (desired.isEmpty() || desired.contains("chessboard")
-                                    || desired.contains("game_table") || desired.contains(g.get().getPath()))) {
-                                List<LocationAnchorSnapshot.BlockCoord> seats = findNearbySeats(level, pos, 3);
+                            if (g.isPresent() && bridge.supportsManagedGame(g.get())
+                                    && bridgeGameMatchesDesired(g.get(), desired)) {
+                                List<LocationAnchorSnapshot.BlockCoord> seats = findTabletopApproachSpots(level, pos);
+                                if (seats.isEmpty()) seats = findNearbySeats(level, pos, 3);
+                                String boardLabel = switch (g.get().toString()) {
+                                    case TabletopGameId.CHESS -> "Table Top Chessboard";
+                                    case TabletopGameId.CONNECT_FOUR -> "Connect Four Board";
+                                    case TabletopGameId.TIC_TAC_TOE -> "Tic-Tac-Toe Board";
+                                    default -> "Game Board";
+                                };
                                 out.add(new ScoredLocation(95, new LocationAnchorSnapshot(
                                         dim, pos.getX(), pos.getY(), pos.getZ(),
-                                        g.get().getPath(), bridge.bridgeId(), seats, "Game Board", settlementId)));
+                                        g.get().getPath(), bridge.bridgeId(), seats, boardLabel, settlementId)));
                             }
                         }
 
-                        if (st.is(ModBlocks.CHESSBOARD.get()) && (desired.isEmpty() || desired.contains("chessboard"))) {
+                        if (st.is(ModBlocks.CHESSBOARD.get()) && (desired.isEmpty() || desired.contains("chessboard") || desired.contains("chess"))) {
+                            List<LocationAnchorSnapshot.BlockCoord> seats = findTabletopApproachSpots(level, pos);
+                            if (seats.isEmpty()) seats = findNearbySeats(level, pos, 3);
                             out.add(new ScoredLocation(85, new LocationAnchorSnapshot(
                                     dim, pos.getX(), pos.getY(), pos.getZ(),
-                                    "chessboard", "mcaactivities:chessboard", findNearbySeats(level, pos, 3), "Chessboard", settlementId)));
+                                    "chessboard", "mcaactivities:chessboard", seats, "Chessboard", settlementId)));
                         } else if (st.is(ModBlocks.GAME_TABLE.get()) && (desired.isEmpty() || desired.contains("game_table") || desired.contains("tavern"))) {
                             out.add(new ScoredLocation(82, new LocationAnchorSnapshot(
                                     dim, pos.getX(), pos.getY(), pos.getZ(),
@@ -347,7 +549,8 @@ public final class LocationDiscoveryService {
         if (st.is(Blocks.FIRE) || st.is(Blocks.LAVA) || st.is(Blocks.MAGMA_BLOCK) || st.is(Blocks.CACTUS)) {
             return false;
         }
-        return hasHeadroom(level, pos.above()) || isSeatableBlock(st);
+        return hasHeadroom(level, pos.above()) || isSeatableBlock(st)
+                || level.getBlockEntity(pos) != null;
     }
 
     private static boolean hasHeadroom(ServerLevel level, BlockPos headPos) {
@@ -369,7 +572,7 @@ public final class LocationDiscoveryService {
         return 0f;
     }
 
-    private static float yawToward(BlockPos from, BlockPos target) {
+    public static float yawToward(BlockPos from, BlockPos target) {
         double dx = target.getX() - from.getX();
         double dz = target.getZ() - from.getZ();
         return (float) (Math.atan2(-dx, dz) * (180.0 / Math.PI));
@@ -377,7 +580,9 @@ public final class LocationDiscoveryService {
 
     private static boolean isOpenStandingAllowed(String type) {
         return "fishing".equals(type) || "walk_path".equals(type) || "scenic_overlook".equals(type)
-                || "garden".equals(type) || "village_square".equals(type) || "tavern".equals(type);
+                || "garden".equals(type) || "village_square".equals(type) || "tavern".equals(type)
+                || "chess".equals(type) || "chessboard".equals(type)
+                || "connect_four".equals(type) || "tic_tac_toe".equals(type);
     }
 
     private static String mapMcaBuildingType(String mcaType) {
