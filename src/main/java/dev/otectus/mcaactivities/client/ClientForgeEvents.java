@@ -120,8 +120,10 @@ public final class ClientForgeEvents {
             return;
         }
         while (Keybinds.OPEN_JOURNAL.consumeClick()) {
-            ActivitiesNetwork.sendToServer(new C2SActivityControlPacket(
-                    C2SActivityControlPacket.Action.REQUEST_JOURNAL, ZERO_UUID));
+            if (!ActivitiesPresentationHooks.tryInterceptJournalOpen()) {
+                ActivitiesNetwork.sendToServer(new C2SActivityControlPacket(
+                        C2SActivityControlPacket.Action.REQUEST_JOURNAL, ZERO_UUID));
+            }
         }
         while (Keybinds.OPEN_BOARD_VIEW.consumeClick()) {
             UUID activeId = ClientPacketHandler.activeMatchIdForWorldPrompt().orElse(ZERO_UUID);
