@@ -25,7 +25,8 @@ public final class ActivityHudOverlay {
         if (mc.player == null || mc.options.hideGui || mc.screen != null) {
             return;
         }
-        if (!ActivitiesConfig.CLIENT.showActivityHud.get()) {
+        if (!ActivitiesConfig.CLIENT.showActivityHud.get()
+                || dev.otectus.mcaactivities.client.ActivitiesPresentationHooks.isActivityHudSuppressed()) {
             return;
         }
         S2CActivityHudSyncPacket sync = ClientPacketHandler.lastHudSync();

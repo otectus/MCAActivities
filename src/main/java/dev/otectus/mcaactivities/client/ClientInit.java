@@ -92,7 +92,10 @@ public final class ClientInit {
                 Minecraft mc = Minecraft.getInstance();
                 if (mc.screen instanceof ActivityJournalScreen js) {
                     js.updateState(pkt);
-                } else {
+                } else if (!ActivitiesPresentationHooks.shouldSuppressStandaloneJournalScreen()) {
+                    if (mc.screen == null && ActivitiesPresentationHooks.tryInterceptJournalOpen()) {
+                        return;
+                    }
                     mc.setScreen(new ActivityJournalScreen(pkt));
                 }
             }

@@ -30,6 +30,7 @@ public final class ClientPacketHandler {
             new S2CActivityHudSyncPacket(false, "", "", "", "", 0, false, "");
     private static volatile S2COpenChessScreenPacket lastChessState;
     private static volatile S2COpenTtcGameScreenPacket lastTtcState;
+    private static volatile S2COpenJournalPacket lastJournal;
     private static volatile String reservedDimension = "";
     private static volatile Map<BlockPos, S2CBoardReservationSyncPacket.SpotDto> reservedSpots = Map.of();
 
@@ -43,6 +44,7 @@ public final class ClientPacketHandler {
         lastHudSync = new S2CActivityHudSyncPacket(false, "", "", "", "", 0, false, "");
         lastChessState = null;
         lastTtcState = null;
+        lastJournal = null;
         reservedDimension = "";
         reservedSpots = Map.of();
     }
@@ -57,6 +59,10 @@ public final class ClientPacketHandler {
 
     public static S2COpenTtcGameScreenPacket lastTtcState() {
         return lastTtcState;
+    }
+
+    public static S2COpenJournalPacket lastJournal() {
+        return lastJournal;
     }
 
     public static Optional<S2CBoardReservationSyncPacket.SpotDto> reservedSpot(String dimensionId, BlockPos pos) {
@@ -99,6 +105,7 @@ public final class ClientPacketHandler {
     }
 
     public static void handleOpenJournal(S2COpenJournalPacket pkt) {
+        lastJournal = pkt;
         if (sink != null) sink.onOpenJournal(pkt);
     }
 

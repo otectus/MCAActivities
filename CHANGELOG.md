@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.3] - 2026-12-28
+
+Optional cooperative presentation bridge for **MCA: Unified** (`Forge 1.20.1` & `NeoForge 1.21.1`).
+
+### Added
+- **`ActivitiesPresentationHooks` & Cached Journal Snapshot (`ClientPacketHandler`, `ActivityHudOverlay`, `ClientInit`, `ClientForgeEvents`):**
+  - Added client-only cooperative bridge (`dev.otectus.mcaactivities.client.ActivitiesPresentationHooks`) supporting optional Activity HUD yield, Activity Journal keybind/open delegation, silent cached journal sync (`ClientPacketHandler.lastJournal()`), and server-validated invitation/board action routing with zero dependency on MCA: Unified.
+  - Preserved all physical board interactions, Table Top Craft compatibility, `OPEN_BOARD_VIEW` (`G`), `QUICK_INVITE` (`V`), and native Chess / Connect Four / Tic-Tac-Toe / Tavern Dice screens identically when MCA: Unified is present or absent.
+
 ## [0.1.2] - 2026-12-26
 
 Fishing mod compatibility and **Legendary Survival Overhaul** (`2.4.7`) canteen integration fixes for **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)**.
