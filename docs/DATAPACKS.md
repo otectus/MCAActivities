@@ -13,7 +13,9 @@ data/<your_namespace>/mcaactivities/
 ├── categories/*.json    # Additional ActivityCategoryId entries
 ├── activities/*.json    # ActivityDefinitionSpec entries (new or patched)
 ├── stories/*.json       # Authored folktale / reflection / memory-referenced stories
-└── dialogue/*.json      # Contextual lines filtered by situation, preference, and quiet mode
+├── dialogue/*.json      # Contextual lines filtered by situation, preference, and quiet mode
+├── preferences/*.json   # Profession preference defaults
+└── sorting/*.json       # Data-driven item logistics classification & storage routing rules
 ```
 
 See the full runnable reference pack shipped in [`examples/datapack/mcaactivities-example-pack/`](../examples/datapack/mcaactivities-example-pack).
@@ -49,7 +51,48 @@ Validated strictly by [`SchemaValidator.java`](../common-core/src/main/java/dev/
 
 ---
 
-## 4. Safe Reload Behavior (`/reload`)
+## 5. Item Logistics Sorting Rules & Tags (`mcaactivities/sorting/*.json`)
+
+Pack creators can customize how villagers classify, route, compost, preserve, or dispose of vanilla and modded items without code changes:
+
+- **Item Tags** (`tags/items/` on Forge 1.20.1, `tags/item/` on NeoForge 1.21.1):
+  - `#mcaactivities:ignored_drops` — items villagers never collect from the ground
+  - `#mcaactivities:protected_preserve` — items guaranteed never composted or disposed
+  - `#mcaactivities:disposable_waste` — explicitly recognized genuinely worthless waste eligible ONLY for designated disposal receptacles (defaults to `minecraft:poisonous_potato`; enchanted, named, rare, or unique items are still strictly protected)
+  - `#mcaactivities:compostable_priority` — organic trimmings prioritized for composting
+  - `#mcaactivities:valuables`, `#mcaactivities:equipment`, `#mcaactivities:food_and_agriculture`, `#mcaactivities:building_materials`, `#mcaactivities:profession_supplies` — explicit category override tags
+- **Block Tags** (`tags/blocks/` on Forge 1.20.1, `tags/block/` on NeoForge 1.21.1):
+  - `#mcaactivities:waste_disposal_blocks` — explicitly designated disposal receptacles (modded trash cans, etc.); unlocked chests/barrels custom-named `Trash`, `Waste`, `Disposal`, `Garbage`, or `Bin` are also supported when `allowNamedDisposalContainers = true`
+  - `#mcaactivities:food_storage_blocks`, `#mcaactivities:valuable_storage_blocks`, `#mcaactivities:workshop_storage_blocks` — optional storage affinity hints
+- **Sorting Rule Schema** (`data/<namespace>/mcaactivities/sorting/*.json`):
+  ```json
+  {
+    "rules": [
+      {
+        "id": "yourpack:modded_ores",
+        "priority": 75,
+        "enabled": true,
+        "match_items": ["yourmod:mythril_ore"],
+        "match_tags": ["c:ores", "forge:ores"],
+        "match_namespaces": [],
+        "category": "ORES_AND_METALS",
+        "preferred_buildings": ["blacksmith", "smithy", "warehouse"],
+        "preferred_storage_roles": ["inputs", "reserves"],
+        "preferred_workstations": ["minecraft:blast_furnace"],
+        "preferred_professions": ["armorer", "toolsmith", "weaponsmith"],
+        "allow_compost": false,
+        "allow_dispose": false,
+        "protect_preserve": true,
+        "ignore_collection": false
+      }
+    ]
+  }
+  ```
+  Rules are evaluated highest `priority` first and reload cleanly on `/reload`, automatically refreshing the recipe ingredient index and item tag caches.
+
+---
+
+## 6. Safe Reload Behavior (`/reload`)
 
 On `/reload`:
 1. `ActivitiesDataReloadListener` snapshots existing definitions and parses pack JSONs cleanly (invalid files log a clear warning and are skipped without crashing the reload).

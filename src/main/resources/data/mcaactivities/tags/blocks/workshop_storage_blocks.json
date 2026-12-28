@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:barrel",
+    { "id": "#storagedrawers:drawers", "required": false },
+    { "id": "supplementaries:sack", "required": false },
+    { "id": "quark:crate", "required": false }
+  ]
+}

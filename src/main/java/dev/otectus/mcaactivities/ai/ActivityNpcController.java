@@ -204,6 +204,9 @@ public final class ActivityNpcController {
         if (isPreemptedByHigherPriorityLease(mob)) {
             return "external_preemption";
         }
+        if (dev.otectus.mcaactivities.ai.overhaul.VillagerContextBehaviorController.isStayActive(mob)) {
+            return "player_order";
+        }
         if (mob.hurtTime > 0 || mob.isSleeping() || McaCompat.isPanickingOrGrieving(mob)) {
             return "emergency_condition";
         }

@@ -18,6 +18,7 @@ import dev.otectus.mcaactivities.core.lifecycle.ActivityInstanceState;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityLifecycleState;
 import dev.otectus.mcaactivities.core.lifecycle.LocationAnchorSnapshot;
 import dev.otectus.mcaactivities.game.BoardReservationService;
+import dev.otectus.mcaactivities.invitation.InvitationManager;
 import dev.otectus.mcaactivities.persistence.ActivitiesSavedData;
 import dev.otectus.mcaactivities.registry.ModBlocks;
 import dev.otectus.mcaactivities.registry.ModEntities;
@@ -35,6 +36,8 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -85,6 +88,10 @@ public final class ActivitiesGameTests {
         check(runtime.registry().get("mcaactivities:tavern_dice").isPresent(), "Missing mcaactivities:tavern_dice");
         check(runtime.registry().get("mcaactivities:campfire_gathering").isPresent(), "Missing mcaactivities:campfire_gathering");
         check(!runtime.reloadListener().stories().isEmpty(), "Built-in storytelling data failed to load");
+        ItemStack rod = new ItemStack(Items.FISHING_ROD);
+        check(rod.is(InvitationManager.fishingEquipmentTag()), "mcaactivities:fishing_equipment tag failed to load minecraft:fishing_rod");
+        check(InvitationManager.isFishingEquipment(rod), "InvitationManager failed to recognize fishing rod");
+        check(!InvitationManager.isFishingEquipment(new ItemStack(Items.STICK)), "Non-rod item falsely treated as fishing equipment");
         h.succeed();
     }
 

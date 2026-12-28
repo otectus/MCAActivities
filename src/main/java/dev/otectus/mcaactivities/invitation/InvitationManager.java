@@ -31,6 +31,7 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.item.FishingRodItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
@@ -46,6 +47,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * Authoritative owner for player-initiated and NPC-initiated social invitations.
  */
 public final class InvitationManager {
+    private static volatile TagKey<Item> fishingEquipmentTag;
+
     private final ActivityRegistryImpl registry;
     private final LocationDiscoveryService locations;
     private final PreferenceManager preferences;
@@ -337,6 +340,25 @@ public final class InvitationManager {
                 m -> m.isAlive() && m.getTarget() == player).isEmpty();
     }
 
+    public static TagKey<Item> fishingEquipmentTag() {
+        TagKey<Item> tag = fishingEquipmentTag;
+        if (tag == null) {
+            tag = TagKey.create(Registries.ITEM, new ResourceLocation("mcaactivities", "fishing_equipment"));
+            fishingEquipmentTag = tag;
+        }
+        return tag;
+    }
+
+    public static boolean isFishingEquipment(ItemStack stack) {
+        return isFishingEquipment(stack, fishingEquipmentTag());
+    }
+
+    public static boolean isFishingEquipment(ItemStack stack, TagKey<Item> tag) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (stack.getItem() instanceof FishingRodItem) return true;
+        return tag != null && stack.is(tag);
+    }
+
     public static boolean hasRequiredEquipment(LivingEntity npc, ServerPlayer player, ActivityDefinitionSpec spec) {
         if (spec.requiredEquipmentTags().isEmpty()) return true;
         for (String tagStr : spec.requiredEquipmentTags()) {
@@ -353,11 +375,13 @@ public final class InvitationManager {
                 continue;
             }
             if (tagStr.endsWith("fishing_equipment")) {
-                TagKey<Item> tag = TagKey.create(Registries.ITEM, new ResourceLocation(tagStr));
-                boolean playerRod = player != null && (player.getMainHandItem().is(tag)
-                        || player.getOffhandItem().is(tag)
-                        || player.getInventory().items.stream().anyMatch(s -> !s.isEmpty() && s.is(tag)));
-                boolean npcRod = npc != null && npc.getMainHandItem().is(tag);
+                ResourceLocation rl = ResourceLocation.tryParse(tagStr);
+                TagKey<Item> tag = rl != null ? TagKey.create(Registries.ITEM, rl) : fishingEquipmentTag();
+                boolean playerRod = player != null && (isFishingEquipment(player.getMainHandItem(), tag)
+                        || isFishingEquipment(player.getOffhandItem(), tag)
+                        || player.getInventory().items.stream().anyMatch(s -> isFishingEquipment(s, tag)));
+                boolean npcRod = npc != null && (isFishingEquipment(npc.getMainHandItem(), tag)
+                        || isFishingEquipment(npc.getOffhandItem(), tag));
                 if (!playerRod && !npcRod) return false;
             } else {
                 ResourceLocation rl = ResourceLocation.tryParse(tagStr);

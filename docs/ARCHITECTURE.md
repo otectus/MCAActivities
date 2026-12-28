@@ -42,6 +42,8 @@ Everything inside `dev.otectus.mcaactivities.core.*` has **zero Minecraft or loa
 - `core.game.ttc.*`: `ConnectFourMatchState` (ordered `dropHistory`, snapshot validation, bounded reachability search), `ConnectFourAi` (7-bit-per-column bitboard + mirrored TT + exact endgame solver), `TicTacToeMatchState` (exact `moveCount`/`moveHistory`), `TicTacToeAi` (complete O(1) minimax lookup table).
 - `core.game.dice.*`: `TavernDiceMatchState`, `TavernDiceAi`.
 - `core.scheduling.*`: `BoundedWorkQueue`, `PerPlayerRateLimiter`, `OffscreenAbstractSimulator`, `PerformanceMetricsCollector`.
+- `core.autonomy.*`: `VillagerPriorityTier` (including `SETTLEMENT_MAINTENANCE`), `VillagerPriorityArbiter`, `SettlementShortagePlanner`, `ProgressiveStuckTracker`, `WaterRecoveryTracker`, `HoleEnclosureTracker`, `UnreachableTargetMemory`, `CrowdYieldCoordinator`, `StayAndFollowPolicy`, `TimeSkipDeltaSanitizer`.
+- `core.logistics.*`: `ItemCategory`, `ItemDisposition`, `SortingRuleSpec`, `ItemClassificationSignals`, `ItemClassificationEngine` (absolute preservation invariants, composting reserve gating, explicit-waste-only disposal), `DropEligibilityPolicy` (player proximity, grace periods, death-drop protection, ownership, anti-loop cooldowns, settlement bounds), `StorageRoutingScorer`, `ItemCollectionReservationTable`.
 - `core.datapack.*`: `SchemaValidator`, `DialogueSelector`, `StoryEntry`.
 
 ## 3. Physical-Side Isolation

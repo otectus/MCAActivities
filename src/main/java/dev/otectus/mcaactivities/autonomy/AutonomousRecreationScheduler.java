@@ -234,6 +234,10 @@ public final class AutonomousRecreationScheduler {
                 || McaCompat.isInteractingWithAnyPlayer(npc) || ActivityNpcController.isHeadedHome(npc)) {
             return false;
         }
+        var overhaul = dev.otectus.mcaactivities.ai.overhaul.VillagerOverhaulManager.active();
+        if (overhaul != null && !overhaul.permitsRecreation(npc)) {
+            return false;
+        }
         if (ecosystem != null && (ecosystem.isInActiveConversation(npc.getUUID())
                 || ecosystem.isInDangerOrRestrained(level, npc.getUUID())
                 || ecosystem.isBusyInExternalSystem(level, npc)

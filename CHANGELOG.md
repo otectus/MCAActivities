@@ -1,8 +1,54 @@
 # Changelog
 
-## [0.2.1] - 2026-12-23
+## [0.1.2] - 2026-12-26
 
-Maintenance, gameplay reliability, and ecosystem compatibility release for **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)**.
+Fishing mod compatibility and **Legendary Survival Overhaul** (`2.4.7`) canteen integration fixes for **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)**.
+
+### Fixed
+- **Fishing Equipment Tag & Fishing Mod Compatibility (`Fishing Together`)**:
+  - Expanded `data/mcaactivities/tags/items/fishing_equipment.json` with optional entries for `#forge:tools/fishing_rods`, `#c:tools/fishing_rod`, and `handson_fishing:rod` alongside `minecraft:fishing_rod`, enabling seamless compatibility with **Hands-On Fishing**, **Tide**, **Aquaculture**, and other Forge fishing mods.
+  - Updated `InvitationManager.hasRequiredEquipment` to accept any `FishingRodItem` subclass (as well as `#mcaactivities:fishing_equipment`) in player mainhand/offhand/inventory or NPC mainhand/offhand, and updated `ActivityManager` so villagers already carrying a vanilla or modded fishing rod keep their own rod instead of having it displaced by a temporary vanilla prop.
+- **Legendary Survival Overhaul (`2.4.7`) Canteen NBT & Drinking Lifecycle**:
+  - Fixed `TownsteadDeepBridge` to read and write LSO's real namespaced NBT keys (`legendarysurvivaloverhaul:HydrationCapacity` and `legendarysurvivaloverhaul:HydrationPurity`) while keeping safe read fallback and clean migration for legacy un-namespaced `Capacity` / `HydrationPurity` tags.
+  - Added reflective `CanteenItem#getMaxCapacity(ItemStack)` resolution (with authentic LSO defaults `10` / `20` for regular and large canteens), guarded empty canteens from being treated as drinkable, fixed standalone canteen sipping in `VillagerSurvivalController` to decrement capacity and remove `HydrationPurity` when emptied (instead of deleting the canteen), and freed the source slot before applying drinks so container remainders are never lost when a villager's inventory is full.
+
+## [0.1.1] - 2026-12-23
+
+Comprehensive Villager AI & Self-Sufficiency Overhaul, gameplay reliability, and ecosystem compatibility release for **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)** (consolidated with all post-`0.1.0` improvements).
+
+### Added
+- **Intelligent Villager Item Collection, Sorting, Storage, Composting & Safe Waste Disposal (`[item_logistics]` config)**:
+  - **Context-Aware Abandoned Drop Collection (`VillagerLogisticsController` + `DropOriginTracker` + `DropEligibilityPolicy`)**:
+    - Villagers periodically scan bounded nearby ground drops on staggered per-entity intervals, respecting configurable collection radius, vertical radius, settlement boundaries (Townstead village bounds -> MCA village building bounds -> MCA: Kingdoms bounds -> standalone fallback), inventory capacity pre-checks, destination availability pre-checks, and `maxActiveCollectorsPerSettlement` caps.
+    - Strictly prioritizes players: yields immediately when any non-spectator player is within `playerExclusionRadius` (even mid-walk), enforces separate grace periods for non-player abandoned drops (`abandonedDropGraceTicks`, default 10s) vs intentionally player-dropped items (`playerDropGraceTicks`, default 60s), honors pickup delays and exclusive `ItemEntity` targets, strictly protects player death drops (`LivingDropsEvent` + corpse/grave proximity detection, `protectPlayerDeathDrops = true`), and stamps villager-dropped items to prevent pickup/drop loops.
+    - Plays natural animations (`lookControl`, arm swing, `Mob#take` item-arc animation, chest/barrel/composter audio), physically navigates via `VillagerNavigationController` (inheriting hazard avoidance, door handling, locked-door respect, stuck recovery, and crowd yielding), and yields cleanly to emergencies, detention, combat, Stay, Follow, survival needs, storms, sleep, and active work/activities while keeping collected items safely inside the villager's real persisted inventory (zero duplication, zero item loss).
+  - **Dynamic Mod-Aware Classification & Absolute Preservation (`ItemClassificationEngine` + `ItemClassifierBridge`)**:
+    - Classifies vanilla and modded items dynamically using a reload-cached `RecipeManager` ingredient/cooking index, vanilla/Forge/`c:`/Townstead item tags, item classes, burn times, `ComposterBlock` values, NBT/component inspection, datapack sorting rules (`data/<namespace>/mcaactivities/sorting/*.json`), and extensible tags (`#mcaactivities:ignored_drops`, `#mcaactivities:protected_preserve`, `#mcaactivities:disposable_waste`, `#mcaactivities:compostable_priority`, category tags).
+    - Guarantees absolute protection against unintended item loss: enchanted, custom-named, rare/epic, relic, container-with-contents, custom-data, or unrecognized modded items ALWAYS default to `UNCLASSIFIED_PRESERVE` / `STORE` and are never composted or destroyed.
+  - **Intelligent Storage Routing, Composting & Responsible Waste Disposal (`StorageRoutingScorer`)**:
+    - Routes Food & Agriculture to pantries, granaries, kitchens, bakeries, farms, and smoker/campfire storage; Equipment & Valuables to armories, treasuries, smithies, and smithing-table/anvil storage; Materials & Supplies to profession-matched workshops, libraries, weaving mills, mason yards, and stack-consolidated containers, with seamless Townstead `BuildingSnapshot` / `StorageRoles` / `BuildingStorageRoles` / `RoomOwnershipAccess` / `VillageStorageIndex` invalidation, **Locks Reforged** (`LocksUtil.locked`), **MCA: Crime**, and standalone fallback support.
+    - Authentically deposits surplus compostable organics into accessible `ComposterBlock`s (harvesting ready bone meal first) only when settlement food and seed reserves are healthy.
+    - Responsibly routes ONLY explicitly recognized worthless waste (`#mcaactivities:disposable_waste` / `explicitWasteItems`) to explicitly designated disposal receptacles (`#mcaactivities:waste_disposal_blocks` or custom-named `Trash`/`Waste`/`Disposal` containers), preserving safely whenever no disposal mechanism exists.
+  - **Diagnostics & Commands**: Added `/activities logistics status`, `/activities logistics classify` (inspect held item classification live), enriched `/activities settlement status` (seed reserves, composters, disposal receptacles) and `/activities ai diagnose <npc>`.
+- **Comprehensive Villager AI & Self-Sufficiency Overhaul (`[autonomy_overhaul]` config)**:
+  - **Autonomous Survival & Deep Townstead Integration**:
+    - Added proactive hunger, thirst, and fatigue management that harmonizes with **Townstead** (never interrupting active `VillagerConsumptionManager` animations or smoothly running `RefuelTask` walks, syncing failed destinations with `TargetReachabilityCache`, sharing container reservations with `ConsumableTargetClaims`, and respecting `FoodSafety`, `ThermalCare`, and `VillagerControl` priority ownership) while keeping all survival mechanics authentic.
+    - Added real village drinking-water sourcing and vessel refilling for **Legendary Survival Overhaul** and Townstead thirst bridges across water cauldrons (lowering fill levels authentically and registering a real `Amenities.WorldSource` with Townstead), village wells, clean-water blocks, and safe shorelines, plus water purification/boiling and raw-food cooking at lit campfires, furnaces, smokers, and tagged cooking stations.
+    - Added population-aware settlement shortage coordination (`SettlementShortagePlanner` + `SettlementSurvivalCoordinator`) with anti-hoarding personal ration caps, surplus ready-food/drink and harvested raw-produce/wheat communal storage deposits, mature crop harvesting with automatic replanting, wheat-to-bread baking, safe sweet-berry foraging fallbacks, and cooperative caregiving where surplus villagers hand real food or drinks to hungry, thirsty, collapsed, or dependent neighbors.
+    - Added time-skip and chunk-unload burst protection (`TimeSkipDeltaSanitizer`) so sleeping through the night, `/time set`, or chunk-unload gaps no longer dump multi-hour single-tick hunger/thirst/fatigue bursts on villagers while leaving normal active drain completely untouched.
+    - Respected room, bed, and storage ownership and locks across **Townstead** (`RoomOwnershipAccess`, `#townstead:not_storage`, `#townstead:storage_roles/personal`), **LocksReforged**, and **MCA: Crime** (`McaCrimeApi.isLockedAgainst`, `blocksAutomatedTransfer`).
+  - **Advanced Pathfinding, Hazard Avoidance & Escalating Recovery**:
+    - Added a scoped `WalkNodeEvaluator` enhancement (`mcaactivities.nav.mixins.json`) and extensible data tags (`#mcaactivities:navigation_hazards`, `#mcaactivities:preferred_paths`, `#mcaactivities:drinkable_water_blocks`, `#mcaactivities:cooking_stations`, `#mcaactivities:confinement_barriers`) classifying exact per-cell path types and node geometry so villagers prefer established roads, paths, stairs, slabs, and bridges over swimming or rough terrain, avoid damaging hazards, reject impassable vertical/head-height trapdoors, low partial-block overhangs, and barrier tops, and treat locked or private doors as impassable.
+    - Added `VillagerDoorHandler` to reliably open unlocked wooden doors, fence gates, and modded hand-openable doors strictly along active paths while checking all nearby villagers, players, and approaching paths before closing (preventing doorway slamming across MCA genders) and refusing iron doors, locked doors, and decorative/structural trapdoors.
+    - Implemented exact progressive stuck recovery (`1s` gentle local steering -> `2s` route recalculation -> `5s` short validated safe repositioning along reachable paths -> `8s` destination abandon with oscillation timeout and exponential unreachable-target memory invalidated dynamically on nearby block changes), strictly suppressed during legitimate stationary states (sleeping, working, eating/drinking, sitting, conversing, staying, waiting).
+    - Implemented water recovery (`3s` seek safe shoreline -> `10s` validated dry-land reposition, plus immediate drowning rescue) and accidental pit/enclosure escape strictly gated by confinement and room/post detection so imprisoned, detained, iron-bar-enclosed, locked-room, or staying villagers can never escape intentional confinement.
+    - Added deterministic crowd and doorway yielding (`CrowdYieldCoordinator`) with bounded multi-slot destination reservations and accessibility-probed candidate selection to spread villagers across multiple chests, water sources, cooking stations, beds, and shelters without bottleneck dogpiling.
+  - **Context-Aware Behavioral Arbitration, Stay, Follow & Home/Night/Weather**:
+    - Added `VillagerPriorityArbiter` with actual tier-based dispatch, hysteresis, and anti-oscillation damping unifying environmental emergencies, detention/external leases, combat/panic, authoritative Stay, Follow/conversations, survival needs, shelter, shortage duties, rest, work, caregiving, and recreation.
+    - Enforced authoritative **Stay** orders persisted across reloads and chunk transitions (preventing autonomous wandering, Townstead refuel/rest overrides, home-seeking, and recovery displacement while allowing stationary self-care from own inventory or adjacent unlocked chests/water).
+    - Enhanced **Follow** behavior with brisk catch-up movement and pet-like safe catch-up teleportation when separated or persistently obstructed while respecting dimensions, combat, hazards, Stay, confinement, and multiplayer player identity.
+    - Added distance-scaled dusk return-home recall, broken/occupied/unreachable home bed recovery and unoccupied bed borrowing, thunderstorm/night indoor shelter seeking (preferring own indoor home first), and full respect for nocturnal chronotypes and night-duty guards.
+  - Added `/activities ai status`, `/activities ai diagnose <npc>`, and `/activities settlement status` diagnostic subcommands.
 
 ### Improved
 - **MCA Reborn 7.7.x Personality & Compatibility Support**:
@@ -12,9 +58,10 @@ Maintenance, gameplay reliability, and ecosystem compatibility release for **Min
   - Rebuilt against updated companion APIs: **MCA: Reputation `0.7.3`**, **MCA: Kingdoms `0.6.2`**, **MCA: Quests `2.0.6`**, and **MCA: Crime `1.0.6`** (retaining **Townstead `0.8.0`** API).
   - Active villagers now publish the `mcaactivities:active` lease marker and step aside immediately when preempted by higher-priority companion leases (`mcacrime:detained`, `mcakingdoms:duty`, `mcaquests:escort`), with emergency, crime, and preemption interruptions exempt from negative relationship penalties.
   - Resolved canonical character UUIDs for **MCA: Mob Compatibility** actors across preferences, memories, social consequences, and pair cooldowns, and respected `maySocialize` during autonomous gathering selection.
+  - Prevented autonomous recreation scheduling from recruiting hungry, thirsty, drowsy, or staying villagers before their survival needs are met.
 - **Datapacks & Performance**:
   - Wired `data/<namespace>/mcaactivities/preferences/*.json` profession defaults into villager preference seeding, and ensured datapack stories and dialogue replace built-in fallbacks instead of duplicating them on reload.
-  - Staggered per-NPC threat/detention scans, switched location discovery caching to bounded LRU eviction, and cached parsed chess positions on `ChessboardBlockEntity` to avoid per-frame FEN parsing.
+  - Staggered per-NPC threat/detention scans, navigation/survival evaluations, and cached chunk-safe settlement scans (zero chunk force-loading), switched location discovery caching to bounded LRU eviction, and cached parsed chess positions on `ChessboardBlockEntity`.
 
 ### Fixed
 - **Temporary Visual Props & Death Recovery**:

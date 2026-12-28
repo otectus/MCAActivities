@@ -20,6 +20,11 @@ Registered in [`ActivitiesCommand.java`](../src/main/java/dev/otectus/mcaactivit
 | `/activities eligibility <npc> <activity>` | Evaluates `InvitationEvaluator` showing decision, `reasonKey`, weighted score, and suggested alternative (works from both players and server console) |
 | `/activities diagnose <npc> <activity>` | Alias for `/activities eligibility` |
 | `/activities autonomy explain <npc>` | Reports autonomy status and MCA/external busy/danger guards for `<npc>` |
+| `/activities ai status` | Reports tracked AI overhaul villagers, settlements, navigation recoveries, survival stats, context stats, and item logistics counters |
+| `/activities ai diagnose <npc>` | Inspects an individual villager's priority tier, survival needs, navigation/stuck/unreachable state, duty, context action, and item logistics phase |
+| `/activities settlement status` | Inspects the nearest settlement cache: population, food/raw/seed reserves, water sources, cooking stations, beds, shelters, containers, composters, and designated disposal receptacles |
+| `/activities logistics status` | Reports active item collectors, reserved ground drops, and totals for collected, stored, composted, disposed, player-yielded, and full-storage-deferred items |
+| `/activities logistics classify` | Classifies the item held in your main hand using live registry tags, recipes, datapack sorting rules, and settlement reserves (shows category, disposition, matched rule, and protection status) |
 
 ---
 

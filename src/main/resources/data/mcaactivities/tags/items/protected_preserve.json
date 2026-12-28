@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:totem_of_undying",
+    "minecraft:nether_star",
+    "minecraft:dragon_egg",
+    "minecraft:elytra",
+    "minecraft:beacon",
+    "minecraft:conduit",
+    "minecraft:heart_of_the_sea",
+    "minecraft:enchanted_golden_apple",
+    "minecraft:enchanted_book",
+    "minecraft:written_book",
+    "minecraft:filled_map",
+    "minecraft:recovery_compass",
+    "minecraft:echo_shard",
+    "#minecraft:music_discs",
+    "#minecraft:trim_templates",
+    "mcaactivities:activity_journal"
+  ]
+}

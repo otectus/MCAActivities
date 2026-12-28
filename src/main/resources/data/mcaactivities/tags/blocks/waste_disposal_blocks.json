@@ -1,0 +1,11 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "trashcans:item_trash_can", "required": false },
+    { "id": "trashcans:ultimate_trash_can", "required": false },
+    { "id": "cyclic:trash", "required": false },
+    { "id": "extrautilitiesrebirth:trash_can", "required": false },
+    { "id": "cfm:trash_can", "required": false },
+    { "id": "refurbished_furniture:trash_can", "required": false }
+  ]
+}

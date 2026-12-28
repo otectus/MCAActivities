@@ -1,4 +1,4 @@
-# MCA: Activities (`0.1.0`)
+# MCA: Activities (`0.1.2`)
 
 Companion mod for **Minecraft Comes Alive: Reborn** adding shared everyday social activities, outdoor recreation, informal village gatherings, autonomous NPC recreation, server-authoritative tabletop games (**Chess**, **Connect Four**, **Tic-Tac-Toe**, and **Tavern Dice**) with full world-first **Table Top Craft** physical board integration, social memories, datapack customization, and a clean public extension API.
 
@@ -6,7 +6,7 @@ Supports **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)** and **Minecraft 1.21.1 
 
 ---
 
-## Key Features in v0.1.0
+## Key Features in v0.1.2
 
 - **12-Stage Server-Authoritative Activity Lifecycle**: Discovery, invitations (`immediate` or `scheduled`), acceptance/refusal/postponement, chunk-safe location selection, preparation, assembly, active participation, completion/interruption/withdrawal, idempotent social consequences, and historical recording.
 - **Persistent Qualitative NPC Preferences & Game Profiles**: Villagers hold personality-, profession-, and trait-seeded interest axes (`NpcPreferenceProfile`) plus per-game skill tiers, capped progression with diminishing returns, play styles, and rivalry memory (`NpcGameProfile`).
@@ -25,7 +25,10 @@ Supports **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)** and **Minecraft 1.21.1 
   - Press **`G`** (`Open Board View`) to open the optional full screen at any time (`Esc` dismisses without resigning or reopening next turn); press **`V`** on a finished board for a revalidated rematch with sides swapped.
   - 9 narrowly gated `@Pseudo` optional mixins (`mcaactivities.mixins.json`) protect reserved boards and paired clocks while leaving unreserved TTC boards, shift-settings, dyeing, resets, and human multiplayer untouched.
 - **Physical Furniture & Items**: Native `ChessboardBlock`, `GameTableBlock`, `PicnicBlanketBlock`, `ActivityMarkerBlock`, `SeatEntity`, `DiceSetItem`, `DiceCupItem`, `ActivityJournalItem`.
-- **Optional Quarantined Ecosystem Integration**: Optional runtime support for MCA Reborn (pure reflective `MethodHandles`, zero static linkage), Table Top Craft, MCA: Conversations, MCA: Quests, MCA: Reputation, MCA: Crime, MCA: Kingdoms, Townstead (including `chronicle_event/gathering.json`), Effective Instruments, Runic Skills/Races/Gods, and Immersive Smithing.
+- **Autonomous Villager AI, Survival & Settlement Item Logistics (`[autonomy_overhaul]`, `[item_logistics]`)**:
+  - Unified priority arbitration (`VillagerPriorityArbiter`), hazard-aware pathfinding, progressive stuck/water/hole/crowd recovery, authoritative Stay, responsive Follow, dusk recall, shelter seeking, and authentic Townstead-harmonized survival & settlement self-sufficiency.
+  - Intelligent ground-drop collection, dynamic recipe/tag-aware sorting (Food & Agriculture, Equipment & Valuables, Materials & Supplies), reserve-respecting composting, explicit-waste-only designated disposal, Townstead storage-role & building routing, Locks Reforged / MCA: Crime access respect, strict player-priority & death-drop protection, and data-driven sorting rules under `data/<namespace>/mcaactivities/sorting/*.json`.
+- **Optional Quarantined Ecosystem Integration**: Optional runtime support for MCA Reborn (pure reflective `MethodHandles`, zero static linkage), Table Top Craft, MCA: Conversations, MCA: Quests, MCA: Reputation, MCA: Crime, MCA: Kingdoms, Townstead (including `chronicle_event/gathering.json` and storage/building recognition), Legendary Survival Overhaul (`2.4.7` canteen NBT/component hydration, refilling, and purification), Hands-On Fishing / Tide / Aquaculture (`#mcaactivities:fishing_equipment` + `FishingRodItem`), Locks Reforged, Effective Instruments, Runic Skills/Races/Gods, and Immersive Smithing.
 - **Public Extension API & Datapacks**: Isolated `-api.jar` (`McaActivitiesApi.API_VERSION == 1`), 16 typed events under `ActivityEvents`, example addon, and JSON schema datapack definitions under `data/<namespace>/mcaactivities/*`.
 
 ---
@@ -54,7 +57,7 @@ Supports **Minecraft 1.20.1 (Forge `47.4.23`, Java 17)** and **Minecraft 1.21.1 
 - **Forge 1.20.1 (Java 17)**:
   - Check & build: `/home/otectus/Projects/.mcmod-tools/gradlew-quiet.sh /home/otectus/Projects/Mods/MCAActivities check build apiJar --offline`
   - Live server GameTests: `/home/otectus/Projects/.mcmod-tools/gradlew-quiet.sh /home/otectus/Projects/Mods/MCAActivities runGameTestServer --offline`
-  - Output jars: `build/libs/mcaactivities-0.1.0.jar`, `mcaactivities-0.1.0-api.jar`, `mcaactivities-0.1.0-sources.jar`
+  - Output jars: `build/libs/mcaactivities-0.1.2.jar`, `mcaactivities-0.1.2-api.jar`, `mcaactivities-0.1.2-sources.jar`
 - **NeoForge 1.21.1 (Java 21)**:
   - Check & build: `/home/otectus/Projects/.mcmod-tools/gradlew-quiet.sh /home/otectus/Projects/Mods/MCAActivities/neoforge-1.21.1 check build apiJar --offline`
   - Live server GameTests: `/home/otectus/Projects/.mcmod-tools/gradlew-quiet.sh /home/otectus/Projects/Mods/MCAActivities/neoforge-1.21.1 runGameTestServer --offline`

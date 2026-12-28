@@ -61,4 +61,22 @@ public final class KingdomsBridge {
             return Optional.empty();
         }
     }
+
+    public Optional<int[]> getSettlementBoundsAt(ServerLevel level, BlockPos pos) {
+        if (!isAvailable() || level == null || pos == null) return Optional.empty();
+        try {
+            return McaKingdomsApi.get(level.getServer()).getSettlementAt(level, pos)
+                    .map(sv -> {
+                        var b = sv.bounds();
+                        if (b != null) {
+                            return new int[]{b.minX(), b.minZ(), b.maxX(), b.maxZ()};
+                        }
+                        BlockPos anchor = sv.anchor();
+                        int r = Math.max(16, sv.radius());
+                        return new int[]{anchor.getX() - r, anchor.getZ() - r, anchor.getX() + r, anchor.getZ() + r};
+                    });
+        } catch (Throwable ignored) {
+            return Optional.empty();
+        }
+    }
 }
