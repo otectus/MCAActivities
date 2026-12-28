@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "farmersdelight:basket", "required": false },
+    { "id": "#farmersdelight:cabinets", "required": false },
+    { "id": "bakery:cabinet", "required": false },
+    { "id": "bakery:drawer", "required": false },
+    { "id": "bakery:wall_cabinet", "required": false },
+    { "id": "candlelight:cabinet", "required": false },
+    { "id": "brewery:cabinet", "required": false }
+  ]
+}

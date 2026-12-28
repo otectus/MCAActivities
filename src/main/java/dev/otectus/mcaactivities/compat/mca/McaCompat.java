@@ -199,6 +199,31 @@ public final class McaCompat {
         }
     }
 
+    public static String getMoveStateName(Entity villager) {
+        if (!isMcaVillager(villager)) return "";
+        try {
+            if (!McaHandles.resolution().has(McaBinding.BRAIN_GET_MOVE_STATE)) return "";
+            Object brain = McaHandles.GET_VILLAGER_BRAIN.invoke(villager);
+            if (brain == null) return "";
+            Object ms = McaHandles.BRAIN_GET_MOVE_STATE.invoke(brain);
+            return ms == null ? "" : ms.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static void trySeekHome(Entity villager) {
+        if (!isMcaVillager(villager)) return;
+        try {
+            if (!McaHandles.resolution().has(McaBinding.RESIDENCY_SEEK_HOME)) return;
+            Object res = McaHandles.GET_RESIDENCY.invoke(villager);
+            if (res != null) {
+                McaHandles.RESIDENCY_SEEK_HOME.invoke(res);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static boolean isInteractingWithAnyPlayer(Entity villager) {
         if (!isMcaVillager(villager)) return false;
         try {

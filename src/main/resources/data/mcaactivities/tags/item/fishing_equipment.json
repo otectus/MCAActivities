@@ -1,6 +1,18 @@
 {
   "replace": false,
   "values": [
-    "minecraft:fishing_rod"
+    "minecraft:fishing_rod",
+    {
+      "id": "#c:tools/fishing_rod",
+      "required": false
+    },
+    {
+      "id": "#c:tools/fishing_rods",
+      "required": false
+    },
+    {
+      "id": "handson_fishing:rod",
+      "required": false
+    }
   ]
 }

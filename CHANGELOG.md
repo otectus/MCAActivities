@@ -1,10 +1,41 @@
 # Changelog
 
-## [0.2.1] - 2026-12-23
+## [0.1.2] - 2026-12-26
 
-Feature parity, gameplay reliability, and ecosystem compatibility release for **Minecraft 1.21.1 (NeoForge `21.1.268`, Java 21)**.
+Fishing mod compatibility and **Legendary Survival Overhaul** canteen integration parity fixes for **Minecraft 1.21.1 (NeoForge `21.1.268`, Java 21)**.
+
+### Fixed
+- **Fishing Equipment Tag & Fishing Mod Compatibility (`Fishing Together`)**:
+  - Expanded `data/mcaactivities/tags/item/fishing_equipment.json` with optional entries for NeoForge's `#c:tools/fishing_rod` (`Tags.Items.TOOLS_FISHING_ROD`), `#c:tools/fishing_rods`, and `handson_fishing:rod` alongside `minecraft:fishing_rod`, supporting **Hands-On Fishing**, **Tide**, **Aquaculture**, and other NeoForge fishing mods.
+  - Updated `InvitationManager.hasRequiredEquipment` to recognize any `FishingRodItem` subclass (as well as `#mcaactivities:fishing_equipment`) across player mainhand/offhand/inventory and NPC mainhand/offhand, and preserved existing fishing rods held by participating villagers during `mcaactivities:fishing_together`.
+- **Legendary Survival Overhaul Canteen CustomData & Drinking Lifecycle**:
+  - Fixed `TownsteadDeepBridge` to read and write LSO's real namespaced keys (`legendarysurvivaloverhaul:HydrationCapacity` and `legendarysurvivaloverhaul:HydrationPurity`) inside `DataComponents.CUSTOM_DATA`, while retaining safe backwards-compatible read fallback and migration for legacy un-namespaced `Capacity` / `HydrationPurity` tags.
+  - Added reflective `getMaxCapacity(ItemStack)` resolution (with `10` / `20` defaults), guarded empty canteens against false drink detection, fixed standalone canteen sipping in `VillagerSurvivalController` to decrement capacity and clear `HydrationPurity` when emptied, and freed the consumed inventory slot before applying drinks so container remainders are never dropped on a full inventory.
+
+## [0.1.1] - 2026-12-23
+
+Comprehensive Villager AI & Self-Sufficiency Overhaul, feature parity, gameplay reliability, and ecosystem compatibility release for **Minecraft 1.21.1 (NeoForge `21.1.268`, Java 21)** (consolidated with all post-`0.1.0` improvements).
 
 ### Added
+- **Intelligent Villager Item Collection, Sorting, Storage, Composting & Safe Waste Disposal (`[item_logistics]` config)**:
+  - **Full Multi-Loader Parity with Forge 1.20.1 (`common-core/core/logistics/*` + NeoForge 1.21.1 DataComponents & `Capabilities.ItemHandler.BLOCK`)**:
+    - Implemented staggered, bounded abandoned-drop collection (`VillagerLogisticsController`, `DropOriginTracker`, `DropEligibilityPolicy`) with player proximity yielding, separate abandoned vs player-toss grace periods, strict player death-drop protection (`LivingDropsEvent` + corpse/grave checks), exclusive target ownership respect, settlement boundary enforcement (Townstead / MCA / MCA: Kingdoms / standalone), anti-loop villager redrop cooldowns, exclusive drop reservations, and collector concurrency caps.
+    - Added dynamic mod-aware classification (`ItemClassifierBridge` using reload-cached `RecipeManager`, NeoForge `ComposterBlock.getValue` DataMaps, `DataComponents`, `c:`/Townstead/custom singular `tags/item/` & `tags/block/` tags, and `data/<namespace>/mcaactivities/sorting/*.json` datapack rules) with absolute preservation by default for valuable, enchanted, custom-named, container-bearing, or unrecognized items.
+    - Added multi-factor storage routing (`StorageRoutingScorer`) across Food & Agriculture, Equipment & Valuables, and Materials & Supplies with full **Townstead** (`VillagesApi`, `WorkApi`, `StorageRoles`, `BuildingStorageRoles`, `RoomOwnershipAccess`, `VillageStorageIndex` invalidation), **Locks Reforged** (`LocksUtil.locked` reflective binding now active on NeoForge 1.21.1 as well), **MCA: Crime**, and standalone fallbacks.
+    - Added authentic reserve-respecting `ComposterBlock` composting, explicit-waste-only designated disposal (`#mcaactivities:waste_disposal_blocks` / named Trash bins), `/activities logistics status`, and `/activities logistics classify`.
+- **Comprehensive Villager AI & Self-Sufficiency Overhaul (`[autonomy_overhaul]` config)**:
+  - **Autonomous Survival & Deep Townstead Integration**:
+    - Added proactive hunger, thirst, and fatigue management harmonizing with **Townstead** (never interrupting active `VillagerConsumptionManager` animations or smoothly running `RefuelTask` walks, syncing failed destinations with `TargetReachabilityCache`, sharing container reservations with `ConsumableTargetClaims`, and respecting `FoodSafety`, `ThermalCare`, and `VillagerControl` priority ownership) while keeping survival mechanics authentic.
+    - Added real village drinking-water sourcing and vessel refilling across water cauldrons (including Townstead `Amenities.WorldSource` registration), wells, clean-water blocks, and safe shorelines, plus water purification/boiling and raw-food cooking at lit campfires, furnaces, smokers, and tagged cooking stations.
+    - Added population-aware settlement shortage coordination (`SettlementShortagePlanner` + `SettlementSurvivalCoordinator`) with anti-hoarding personal ration caps, surplus ready-food/drink and harvested raw-produce/wheat communal storage deposits, mature crop harvesting with replanting, wheat-to-bread baking, safe berry foraging fallbacks, and cooperative caregiving for hungry, thirsty, collapsed, or dependent neighbors.
+    - Added time-skip and chunk-unload burst protection (`TimeSkipDeltaSanitizer`) so sleep/time skips or chunk-unload gaps never dump bogus single-tick survival drain bursts while preserving normal active drain.
+    - Respected room, bed, and storage ownership and locks across **Townstead** (`RoomOwnershipAccess`, `#townstead:not_storage`, `#townstead:storage_roles/personal`) and **MCA: Crime** (`McaCrimeApi.isLockedAgainst`, `blocksAutomatedTransfer`).
+  - **Advanced Pathfinding, Hazard Avoidance & Escalating Recovery**:
+    - Added a scoped `WalkNodeEvaluator` enhancement (`mcaactivities.nav.mixins.json`) and extensible singular `tags/block/` tags (`#mcaactivities:navigation_hazards`, `#mcaactivities:preferred_paths`, `#mcaactivities:drinkable_water_blocks`, `#mcaactivities:cooking_stations`, `#mcaactivities:confinement_barriers`) classifying exact per-cell path types and node geometry so villagers prefer roads, paths, stairs, slabs, and bridges over swimming or rough terrain, avoid hazards, reject impassable vertical/head-height trapdoors, low partial-block overhangs, and barrier tops, and treat locked or private doors as impassable.
+    - Added `VillagerDoorHandler` to reliably open unlocked wooden doors, fence gates, and modded hand-openable doors strictly along active paths while checking all nearby villagers, players, and approaching paths before closing and refusing iron doors, locked doors, and decorative/structural trapdoors.
+    - Implemented exact progressive stuck recovery (`1s` gentle local steering -> `2s` repath -> `5s` short validated safe step along reachable paths -> `8s` abandon with oscillation timeout and dynamically invalidated unreachable-target memory), water recovery (`3s` shoreline -> `10s` dry land + drowning rescue), accidental pit/enclosure escape strictly gated against escaping prisons/detention/locked cells/Stay, and deterministic crowd/doorway yielding with bounded multi-slot destination reservations and accessibility-probed candidate selection.
+  - **Context-Aware Behavioral Arbitration, Stay, Follow & Home/Night/Weather**:
+    - Added `VillagerPriorityArbiter` with actual tier-based dispatch, hysteresis, and anti-oscillation damping, authoritative persisted **Stay** with stationary self-care, multiplayer-safe responsive **Follow** with pet-like safe catch-up teleportation, distance-scaled dusk recall, broken/occupied home bed recovery and borrowing, storm/night shelter seeking (preferring own indoor home first), nocturnal/night-duty guard respect, and `/activities ai status`, `/activities ai diagnose <npc>`, and `/activities settlement status` commands.
 - **Board Challenge Flow, World-First Tabletop Controls & Reservation Protection**:
   - Added `BoardChallengeScreen` (press **`V`** or right-click with an **Activity Journal** on an idle chessboard or game table) with nearby villager distance, skill tier, side choice, server-capped difficulty overrides, and separate Practice mode, plus `BoardReservationService` keyed by `(dimension, BlockPos)` and optional board-view keybind **`G`** (`key.mcaactivities.open_board_view`) so pressing `Esc` dismisses the screen without resigning or reopening on the next turn.
   - Added explosion, block-break (`EventPriority.LOWEST`), multi-block piston push protection, and chunk-unload recovery grace periods for reserved tabletop boards. (Table Top Craft has no upstream NeoForge 1.21.1 release, so its optional bridge reports `UNAVAILABLE_API` while native `ChessboardBlock` and `GameTableBlock` gameplay remains fully supported.)
@@ -23,11 +54,16 @@ Feature parity, gameplay reliability, and ecosystem compatibility release for **
   - Rebuilt against updated companion APIs: **MCA: Reputation `0.7.3`**, **MCA: Kingdoms `0.6.2`**, **MCA: Quests `2.0.6`**, and **MCA: Crime `1.0.6`** (retaining **Townstead `0.8.0`** API), and aligned optional companion version ranges in `neoforge.mods.toml`.
   - Active villagers now publish the `mcaactivities:active` lease marker and step aside immediately when preempted by higher-priority companion leases (`mcacrime:detained`, `mcakingdoms:duty`, `mcaquests:escort`), with emergency, crime, and preemption interruptions exempt from negative relationship penalties.
   - Resolved canonical character UUIDs for **MCA: Mob Compatibility** actors across preferences, memories, social consequences, and pair cooldowns, and respected `maySocialize` during villager interaction and autonomous gathering selection.
+  - Prevented autonomous recreation scheduling from recruiting hungry, thirsty, drowsy, or staying villagers before their survival needs are met.
 - **Datapacks & Performance**:
   - Wired `data/<namespace>/mcaactivities/preferences/*.json` profession defaults into villager preference seeding, and ensured datapack stories and dialogue replace built-in fallbacks instead of duplicating them on reload.
-  - Staggered per-NPC threat/detention scans, switched location discovery caching to bounded LRU eviction, and cached parsed chess positions on `ChessboardBlockEntity` to avoid per-frame FEN parsing.
+  - Staggered per-NPC threat/detention scans, navigation/survival evaluations, and cached chunk-safe settlement scans (zero chunk force-loading), switched location discovery caching to bounded LRU eviction, and cached parsed chess positions on `ChessboardBlockEntity`.
 
 ### Fixed
+- **Player Orders, Dialogue, Seating & Townstead Chronicle Reliability**:
+  - Villagers immediately yield out of active activities when given MCA Follow, Stay, Go Home, or Chore orders; standing up from a seat preserves Go Home walk targets.
+  - Villagers talking to a player pause travel and are never pulled into autonomous activities; fixed open-ground seat churn and Take a Walk waypoint dispatch.
+  - Shipped `data/mcaactivities/chronicle_event/gathering.json` so major gatherings record cleanly in Townstead 0.8.x chronicles, reported Townstead 0.7.x cleanly as `UNAVAILABLE_API`, logged Townstead failures once, and printed the real mod version in `/activities export`.
 - **Temporary Visual Props & Death Recovery**:
   - Stamped temporary activity props with `mca_suite:temporary_prop` / `mca:temporary` and persisted displaced held items in entity data, restoring original items at `EventPriority.HIGHEST` before death loot runs and on entity reload after chunk unloads or crashes. Irreversible death withdrawal now runs at `EventPriority.LOWEST` only on uncanceled deaths.
 - **Tabletop Games & Board Safety**:
@@ -40,28 +76,6 @@ Feature parity, gameplay reliability, and ecosystem compatibility release for **
   - Fixed accepting a future-scheduled invitation launching immediately instead of waiting until the scheduled tick, added Activity Journal controls for postponed (`Accept`/`Decline`) and accepted (`Cancel`) invitations, enforced sender/invitee authorization on invitation actions, and enforced `maxGroupSize` and `pairActivityCooldownTicks` consistently.
   - Added cleanup hooks when breaking `ActivityMarkerBlock` or `PicnicBlanketBlock`, enforced actual MCA building bounds (explicitly excluding private houses) for autonomous `DESIGNATED_VENUES` tabletop play, mapped Townstead dining/kitchen/bakery halls to `dining_area`, and stopped `/activities reload` from forcing the Activity Journal open for all players.
   - Applied `matchHistoryRetention`, persisted NPC invite cooldowns and fishing windows across restarts, and pruned expired terminal matches while keeping active rematch contexts intact.
-
-## [0.1.1] - 2026-12-15
-
-### Fixed
-- **Villagers obey you again while they are busy with an activity.** An activity kept steering and seating its
-  villagers even after a player used MCA's Follow, Stay, Go Home or a chore, so the order was accepted and then ignored
-  until the activity ended. A new order now takes the villager out of the activity.
-- Go Home works from a seat. A villager getting up could lose the destination it had just been given and stay where it
-  was, most often with MCA 7.7.x and older, which set that destination only once.
-- **Villagers are no longer pulled into an activity while you are talking to them.** The check for an open villager menu
-  looked for MCA's method on the wrong class and always answered no, unless MCA: Conversations was installed.
-- A villager on the way to an activity stands still while you talk to it, instead of walking out of range and closing
-  the menu.
-- Villagers sitting on open ground are no longer thrown off and given a new seat entity every tick.
-- Take a Walk now walks: its waypoints were chosen but villagers were never sent to them.
-- **Big gatherings now reach Townstead's village chronicle.** Activities announced them, but shipped no
-  `chronicle_event` template for Townstead to write them with, so Townstead 0.8.x recorded nothing. The template is
-  `data/mcaactivities/chronicle_event/gathering.json` and can be replaced by a datapack. A gathering needs three or
-  more participants and a significant outcome, and is recorded at most once a day for the same host.
-- Townstead 0.7.x has no public API; `/activities` now reports it as unavailable instead of as an error.
-- A failing Townstead call is logged once instead of disappearing.
-- `/activities` diagnostics export prints the real mod version.
 
 ## [0.1.0] - 2026-12-13
 

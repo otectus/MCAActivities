@@ -647,7 +647,10 @@ public final class ActivityManager {
             }
             if (pr.isNpc()) {
                 if (spec.id().equals("mcaactivities:fishing_together")) {
-                    npcController.equipTemporaryProp(level, pr.getParticipantId(), new ItemStack(Items.FISHING_ROD));
+                    Entity npcEntity = level.getEntity(pr.getParticipantId());
+                    if (!(npcEntity instanceof LivingEntity le && InvitationManager.isFishingEquipment(le.getMainHandItem()))) {
+                        npcController.equipTemporaryProp(level, pr.getParticipantId(), new ItemStack(Items.FISHING_ROD));
+                    }
                 } else if (spec.id().equals("mcaactivities:share_meal") || spec.id().equals("mcaactivities:picnic")) {
                     npcController.equipTemporaryProp(level, pr.getParticipantId(), new ItemStack(Items.BREAD));
                 }

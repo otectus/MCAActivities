@@ -1,0 +1,63 @@
+{
+  "rules": [
+    {
+      "id": "mcaactivities:food_pantry_routing",
+      "priority": 50,
+      "enabled": true,
+      "match_tags": ["mcaactivities:meal_foods", "townstead:cook_output", "townstead:drinks"],
+      "category": "FOOD_READY",
+      "preferred_buildings": ["kitchen", "pantry", "bakery", "dining", "tavern", "granary"],
+      "preferred_storage_roles": ["outputs", "finished_goods", "reserves"],
+      "preferred_workstations": ["minecraft:smoker", "minecraft:campfire"],
+      "preferred_professions": ["cook", "baker", "butcher", "farmer"],
+      "allow_compost": false,
+      "allow_dispose": false
+    },
+    {
+      "id": "mcaactivities:armor_weapon_armory_routing",
+      "priority": 60,
+      "enabled": true,
+      "match_tags": ["mcaactivities:equipment", "townstead:crafts/weapons", "townstead:crafts/armor"],
+      "category": "EQUIPMENT_WEAPONS_AND_ARMOR",
+      "preferred_buildings": ["armory", "armorer", "weaponsmith", "blacksmith", "barracks"],
+      "preferred_storage_roles": ["townstead:equipment", "tools", "reserves"],
+      "preferred_workstations": ["minecraft:smithing_table", "minecraft:grindstone", "minecraft:anvil"],
+      "preferred_professions": ["armorer", "weaponsmith", "blacksmith", "guard"],
+      "protect_preserve": true,
+      "allow_compost": false,
+      "allow_dispose": false
+    },
+    {
+      "id": "mcaactivities:library_documents_routing",
+      "priority": 55,
+      "enabled": true,
+      "match_tags": ["townstead:crafts/library", "townstead:crafts/cartography"],
+      "match_items": ["minecraft:book", "minecraft:paper", "minecraft:map", "minecraft:ink_sac"],
+      "category": "CRAFTING_AND_PROFESSION_SUPPLIES",
+      "preferred_buildings": ["library", "archives", "cartographer", "bookkeeper"],
+      "preferred_storage_roles": ["townstead:documents", "inputs"],
+      "preferred_workstations": ["minecraft:lectern", "minecraft:cartography_table"],
+      "preferred_professions": ["librarian", "cartographer"],
+      "allow_compost": false,
+      "allow_dispose": false
+    },
+    {
+      "id": "mcaactivities:tabletop_gear_preserve",
+      "priority": 90,
+      "enabled": true,
+      "match_items": [
+        "mcaactivities:activity_journal",
+        "mcaactivities:chessboard",
+        "mcaactivities:game_table",
+        "mcaactivities:picnic_blanket",
+        "mcaactivities:dice_set",
+        "mcaactivities:dice_cup"
+      ],
+      "category": "VALUABLES_AND_CURRENCY",
+      "preferred_buildings": ["tavern", "town_hall", "great_hall", "library"],
+      "protect_preserve": true,
+      "allow_compost": false,
+      "allow_dispose": false
+    }
+  ]
+}

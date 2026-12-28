@@ -156,6 +156,7 @@ public final class McaBinding {
     public static final Member RESIDENCY_GET_HOME_VILLAGE = virtual(C_RESIDENCY, "getHomeVillage", Object.class, 0);
     public static final Member RESIDENCY_GET_WORKPLACE = virtual(C_RESIDENCY, "getWorkplace", Object.class, 0);
     public static final Member RESIDENCY_GET_HOME = virtual(C_RESIDENCY, "getHome", Object.class, 0);
+    public static final Member RESIDENCY_SEEK_HOME = optionalVirtual(C_RESIDENCY, "seekHome", void.class, 0);
 
     public static final Member REL_OF = statik(C_RELATIONSHIP, "of", Object.class, 1);
     public static final Member REL_IS_MARRIED = virtual(C_RELATIONSHIP, "isMarried", boolean.class, 0);
@@ -206,7 +207,7 @@ public final class McaBinding {
             BRAIN_GET_CURRENT_JOB, BRAIN_GET_MOVE_STATE,
             MEMORIES_GET_HEARTS, MEMORIES_MOD_HEARTS, MOOD_GET_NAME,
             LTM_REMEMBER_FOR, LTM_HAS_MEMORY,
-            RESIDENCY_GET_HOME_VILLAGE, RESIDENCY_GET_WORKPLACE, RESIDENCY_GET_HOME,
+            RESIDENCY_GET_HOME_VILLAGE, RESIDENCY_GET_WORKPLACE, RESIDENCY_GET_HOME, RESIDENCY_SEEK_HOME,
             REL_OF, REL_IS_MARRIED, REL_IS_MARRIED_TO, REL_IS_ENGAGED_WITH, REL_IS_PROMISED_TO, REL_GET_PARTNER_UUID,
             FAMILY_TREE_GET, FAMILY_TREE_GET_OR_EMPTY, NODE_IS_RELATIVE, NODE_IS_BLOOD_RELATIVE,
             NODE_CHILDREN, NODE_SIBLINGS, NODE_PARTNER, NODE_FATHER, NODE_MOTHER, NODE_IS_DECEASED,

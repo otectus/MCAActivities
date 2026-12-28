@@ -84,8 +84,14 @@ public final class TownsteadBridge {
             var snapOpt = api.villagers().snapshot(npc);
             if (snapOpt.isPresent()) {
                 var snap = snapOpt.get();
-                if (snap.needs() != null && snap.needs().inCrisis()) {
-                    return true;
+                if (snap.needs() != null) {
+                    var n = snap.needs();
+                    if (n.inCrisis() || n.collapsed()
+                            || n.hunger() <= 60
+                            || (n.thirstSimulated() && n.thirst() <= 12)
+                            || n.energy() <= 8) {
+                        return true;
+                    }
                 }
                 if (snap.schedule() != null) {
                     String act = snap.schedule().currentActivity();
@@ -98,6 +104,99 @@ public final class TownsteadBridge {
             reportOnce("schedule", t);
         }
         return false;
+    }
+
+    public record LifeAndScheduleInfo(boolean senior, boolean nocturnal, String currentActivity) {
+        public static final LifeAndScheduleInfo NONE = new LifeAndScheduleInfo(false, false, "");
+    }
+
+    public record BuildingInfo(int id, String type, String family, BlockPos center, BlockPos min, BlockPos max, boolean complete) {}
+
+    public record VillageBoundsInfo(int id, BlockPos center, BlockPos min, BlockPos max, int rangeMargin) {}
+
+    public Optional<BuildingInfo> findBuildingAt(ServerLevel level, BlockPos pos) {
+        if (!isAvailable() || level == null || pos == null) return Optional.empty();
+        try {
+            return TownsteadApiV1.get().villages().buildingAt(level, pos)
+                    .map(b -> new BuildingInfo(b.id(),
+                            b.type() == null ? "" : b.type(),
+                            b.family() == null ? "" : b.family(),
+                            b.center(), b.min(), b.max(), b.complete()));
+        } catch (Throwable t) {
+            reportOnce("building_at", t);
+            return Optional.empty();
+        }
+    }
+
+    public Set<String> getStorageRolesAt(ServerLevel level, BlockPos pos) {
+        if (!isAvailable() || level == null || pos == null) return Set.of();
+        try {
+            Set<String> roles = TownsteadApiV1.get().work().storageRolesAt(level, pos);
+            return roles == null ? Set.of() : Set.copyOf(roles);
+        } catch (Throwable t) {
+            reportOnce("storage_roles_at", t);
+            return Set.of();
+        }
+    }
+
+    public Optional<String> getWorksiteBindingAt(ServerLevel level, BlockPos pos) {
+        if (!isAvailable() || level == null || pos == null) return Optional.empty();
+        try {
+            return TownsteadApiV1.get().work().worksiteAt(level, pos)
+                    .map(w -> w.binding() == null ? "" : w.binding().toString())
+                    .filter(s -> !s.isBlank());
+        } catch (Throwable t) {
+            reportOnce("worksite_at", t);
+            return Optional.empty();
+        }
+    }
+
+    public Optional<VillageBoundsInfo> findVillageBounds(ServerLevel level, BlockPos pos) {
+        if (!isAvailable() || level == null || pos == null) return Optional.empty();
+        try {
+            var villages = TownsteadApiV1.get().villages();
+            Optional<VillageSnapshot> snap = villages.within(level, pos);
+            if (snap.isEmpty()) {
+                snap = villages.nearest(level, pos);
+            }
+            return snap.map(v -> new VillageBoundsInfo(
+                    v.id().villageId(), v.center(), v.min(), v.max(), Math.max(0, v.rangeMargin())));
+        } catch (Throwable t) {
+            reportOnce("village_bounds", t);
+            return Optional.empty();
+        }
+    }
+
+    public LifeAndScheduleInfo getLifeAndScheduleInfo(LivingEntity npc) {
+        if (!isAvailable() || npc == null) return LifeAndScheduleInfo.NONE;
+        try {
+            var snapOpt = TownsteadApiV1.get().villagers().snapshot(npc);
+            if (snapOpt.isEmpty()) return LifeAndScheduleInfo.NONE;
+            var snap = snapOpt.get();
+            boolean senior = snap.senior();
+            String act = snap.schedule() != null && snap.schedule().currentActivity() != null
+                    ? snap.schedule().currentActivity() : "";
+            boolean nocturnal = false;
+            if (snap.schedule() != null && snap.schedule().templateId() != null) {
+                String tid = snap.schedule().templateId().toLowerCase(Locale.ROOT);
+                if (tid.contains("nocturnal") || tid.contains("night")) nocturnal = true;
+            }
+            if (!nocturnal && snap.expressedAlleles() != null) {
+                for (String a : snap.expressedAlleles()) {
+                    if (a != null) {
+                        String low = a.toLowerCase(Locale.ROOT);
+                        if (low.contains("nocturnal") || low.contains("night_owl")) {
+                            nocturnal = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            return new LifeAndScheduleInfo(senior, nocturnal, act);
+        } catch (Throwable t) {
+            reportOnce("life_schedule", t);
+            return LifeAndScheduleInfo.NONE;
+        }
     }
 
     public Optional<String> getCulturalRoot(LivingEntity npc) {

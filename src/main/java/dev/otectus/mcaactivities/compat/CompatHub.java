@@ -38,6 +38,17 @@ import java.util.UUID;
  * ONLY when their corresponding mod is present, preventing NoClassDefFoundError in standalone environments.
  */
 public final class CompatHub implements SocialConsequenceService.SocialHook, PreferenceManager.ContextSupplement {
+    public record BuildingContext(String type, String family, BlockPos center, BlockPos min, BlockPos max, boolean complete) {}
+    public record SettlementBoundsBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int margin) {
+        public boolean contains(BlockPos pos, int extraMargin) {
+            if (pos == null) return false;
+            int m = Math.max(0, margin) + Math.max(0, extraMargin);
+            return pos.getX() >= minX - m && pos.getX() <= maxX + m
+                    && pos.getZ() >= minZ - m && pos.getZ() <= maxZ + m
+                    && pos.getY() >= minY - Math.max(12, m) && pos.getY() <= maxY + Math.max(12, m);
+        }
+    }
+
     private final IntegrationStatusRegistry statuses;
     private final TableTopCraftBoardBridge ttcBridge;
     private final ConversationsBridge conversationsBridge = new ConversationsBridge();
@@ -123,6 +134,14 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
         return crimeGate != null && crimeGate.isRestrained(level.getServer(), entityId);
     }
 
+    public boolean isBlockLockedByCrime(ServerLevel level, BlockPos pos) {
+        return crimeGate != null && crimeGate.isBlockLocked(level, pos);
+    }
+
+    public boolean blocksAutomatedTransferByCrime(ServerLevel level, BlockPos pos, boolean extract) {
+        return crimeGate != null && crimeGate.blocksAutomatedTransfer(level, pos, extract);
+    }
+
     /**
      * Optional reflective check against {@code mcamobcompat}'s {@code MobCompatibilityAPI#maySocialize(Entity, Player)}.
      * Returns {@code true} when MCA: Mob Compatibility is not installed or unavailable, and {@code false} when it
@@ -169,6 +188,38 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
 
     public boolean isBusyInTownstead(LivingEntity npc) {
         return townsteadGate != null && townsteadGate.isBusy(npc);
+    }
+
+    public boolean isTownsteadNocturnal(LivingEntity npc) {
+        return townsteadGate != null && townsteadGate.isNocturnal(npc);
+    }
+
+    public boolean isTownsteadSenior(LivingEntity npc) {
+        return townsteadGate != null && townsteadGate.isSenior(npc);
+    }
+
+    public String townsteadScheduleActivity(LivingEntity npc) {
+        return townsteadGate != null ? townsteadGate.scheduleActivity(npc) : "";
+    }
+
+    public Optional<BuildingContext> findTownsteadBuildingAt(ServerLevel level, BlockPos pos) {
+        return townsteadGate != null ? townsteadGate.findBuildingAt(level, pos) : Optional.empty();
+    }
+
+    public Set<String> getTownsteadStorageRolesAt(ServerLevel level, BlockPos pos) {
+        return townsteadGate != null ? townsteadGate.storageRolesAt(level, pos) : Set.of();
+    }
+
+    public Optional<String> getTownsteadWorksiteBindingAt(ServerLevel level, BlockPos pos) {
+        return townsteadGate != null ? townsteadGate.worksiteBindingAt(level, pos) : Optional.empty();
+    }
+
+    public Optional<SettlementBoundsBox> findTownsteadVillageBounds(ServerLevel level, BlockPos pos) {
+        return townsteadGate != null ? townsteadGate.villageBounds(level, pos) : Optional.empty();
+    }
+
+    public Optional<SettlementBoundsBox> findKingdomsSettlementBounds(ServerLevel level, BlockPos pos) {
+        return kingdomsGate != null ? kingdomsGate.settlementBounds(level, pos) : Optional.empty();
     }
 
     public boolean isSettlementInCrisis(ServerLevel level, BlockPos pos) {
@@ -300,6 +351,10 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
         private final CrimeBridge bridge = new CrimeBridge();
         CrimeGate(IntegrationStatusRegistry reg, java.util.function.Consumer<ServerPlayer> cb) { bridge.init(reg, cb); }
         boolean isRestrained(MinecraftServer s, UUID id) { return bridge.isRestrainedOrDetained(s, id); }
+        boolean isBlockLocked(ServerLevel l, BlockPos p) { return bridge.isBlockLocked(l, p); }
+        boolean blocksAutomatedTransfer(ServerLevel l, BlockPos p, boolean extract) {
+            return bridge.blocksAutomatedTransfer(l, p, extract);
+        }
     }
 
     private static final class KingdomsGate {
@@ -307,13 +362,31 @@ public final class CompatHub implements SocialConsequenceService.SocialHook, Pre
         KingdomsGate(IntegrationStatusRegistry reg) { bridge.init(reg); }
         boolean isCrisis(ServerLevel l, BlockPos p) { return bridge.isSettlementInCrisis(l, p); }
         Optional<String> culturalStyle(ServerLevel l, LivingEntity npc) { return bridge.getCulturalStyle(l, npc); }
+        Optional<SettlementBoundsBox> settlementBounds(ServerLevel l, BlockPos p) {
+            return bridge.getSettlementBoundsAt(l, p).map(arr ->
+                    new SettlementBoundsBox(arr[0], l.getMinBuildHeight(), arr[1], arr[2], l.getMaxBuildHeight(), arr[3], 8));
+        }
     }
 
     private static final class TownsteadGate {
         private final TownsteadBridge bridge = new TownsteadBridge();
         TownsteadGate(IntegrationStatusRegistry reg, LocationDiscoveryService loc) { bridge.init(reg, loc); }
         boolean isBusy(LivingEntity npc) { return bridge.isInBusyTownsteadScheduleOrHangout(npc); }
+        boolean isNocturnal(LivingEntity npc) { return bridge.getLifeAndScheduleInfo(npc).nocturnal(); }
+        boolean isSenior(LivingEntity npc) { return bridge.getLifeAndScheduleInfo(npc).senior(); }
+        String scheduleActivity(LivingEntity npc) { return bridge.getLifeAndScheduleInfo(npc).currentActivity(); }
         Optional<String> culturalRoot(LivingEntity npc) { return bridge.getCulturalRoot(npc); }
+        Optional<BuildingContext> findBuildingAt(ServerLevel l, BlockPos p) {
+            return bridge.findBuildingAt(l, p).map(b ->
+                    new BuildingContext(b.type(), b.family(), b.center(), b.min(), b.max(), b.complete()));
+        }
+        Set<String> storageRolesAt(ServerLevel l, BlockPos p) { return bridge.getStorageRolesAt(l, p); }
+        Optional<String> worksiteBindingAt(ServerLevel l, BlockPos p) { return bridge.getWorksiteBindingAt(l, p); }
+        Optional<SettlementBoundsBox> villageBounds(ServerLevel l, BlockPos p) {
+            return bridge.findVillageBounds(l, p).map(v ->
+                    new SettlementBoundsBox(v.min().getX(), v.min().getY(), v.min().getZ(),
+                            v.max().getX(), v.max().getY(), v.max().getZ(), v.rangeMargin()));
+        }
         void emitChronicle(ServerLevel l, LivingEntity host, LivingEntity guest, String actId, String title, double enj) {
             bridge.emitMajorChronicle(l, host, guest, actId, title, enj);
         }

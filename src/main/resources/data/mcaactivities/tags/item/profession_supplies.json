@@ -1,0 +1,13 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:leather",
+    "minecraft:string",
+    "minecraft:feather",
+    "minecraft:flint",
+    "minecraft:paper",
+    "minecraft:book",
+    "minecraft:ink_sac",
+    "minecraft:clay_ball"
+  ]
+}

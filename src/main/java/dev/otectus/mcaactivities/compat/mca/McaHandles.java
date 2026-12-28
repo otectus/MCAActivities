@@ -55,6 +55,7 @@ public final class McaHandles {
     public static final MethodHandle RESIDENCY_GET_HOME_VILLAGE = RESOLUTION.handle(McaBinding.RESIDENCY_GET_HOME_VILLAGE);
     public static final MethodHandle RESIDENCY_GET_WORKPLACE = RESOLUTION.handle(McaBinding.RESIDENCY_GET_WORKPLACE);
     public static final MethodHandle RESIDENCY_GET_HOME = RESOLUTION.handle(McaBinding.RESIDENCY_GET_HOME);
+    public static final MethodHandle RESIDENCY_SEEK_HOME = RESOLUTION.handle(McaBinding.RESIDENCY_SEEK_HOME);
 
     public static final MethodHandle REL_OF = RESOLUTION.handle(McaBinding.REL_OF);
     public static final MethodHandle REL_IS_MARRIED = RESOLUTION.handle(McaBinding.REL_IS_MARRIED);

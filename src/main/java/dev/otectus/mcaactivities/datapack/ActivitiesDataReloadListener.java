@@ -11,6 +11,9 @@ import dev.otectus.mcaactivities.activity.ActivityRegistryImpl;
 import dev.otectus.mcaactivities.core.datapack.DialogueSelector;
 import dev.otectus.mcaactivities.core.datapack.SchemaValidator;
 import dev.otectus.mcaactivities.core.datapack.StoryEntry;
+import dev.otectus.mcaactivities.core.logistics.ItemCategory;
+import dev.otectus.mcaactivities.core.logistics.ItemClassificationEngine;
+import dev.otectus.mcaactivities.core.logistics.SortingRuleSpec;
 import dev.otectus.mcaactivities.core.lifecycle.ActivityDefinitionSpec;
 import dev.otectus.mcaactivities.core.lifecycle.AgeEligibility;
 import dev.otectus.mcaactivities.core.lifecycle.ParticipantMode;
@@ -47,14 +50,25 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
             List<ActivityDefinitionSpec> definitions,
             List<StoryEntry> stories,
             List<DialogueSelector.DialogueCandidate> dialogue,
-            Map<String, Map<String, Double>> professionDefaults
-    ) {}
+            Map<String, Map<String, Double>> professionDefaults,
+            List<SortingRuleSpec> sortingRules
+    ) {
+        public ParsedBundle(Set<String> categories,
+                            List<ActivityDefinitionSpec> definitions,
+                            List<StoryEntry> stories,
+                            List<DialogueSelector.DialogueCandidate> dialogue,
+                            Map<String, Map<String, Double>> professionDefaults) {
+            this(categories, definitions, stories, dialogue, professionDefaults, List.of());
+        }
+    }
 
     private final ActivityRegistryImpl registry;
     private final List<StoryEntry> stories = new ArrayList<>();
     private final DialogueSelector dialogueSelector = new DialogueSelector();
     private final Map<String, Map<String, Double>> professionDefaults = new LinkedHashMap<>();
+    private final List<SortingRuleSpec> sortingRules = new ArrayList<>();
     private final Consumer<Map<String, SchemaValidator.ReloadImpact>> reloadImpactHandler;
+    private Runnable onSortingReloaded;
 
     public ActivitiesDataReloadListener(ActivityRegistryImpl registry,
                                         Consumer<Map<String, SchemaValidator.ReloadImpact>> reloadImpactHandler) {
@@ -72,6 +86,16 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
 
     public DialogueSelector dialogueSelector() {
         return dialogueSelector;
+    }
+
+    public List<SortingRuleSpec> sortingRules() {
+        synchronized (sortingRules) {
+            return List.copyOf(sortingRules);
+        }
+    }
+
+    public void setOnSortingReloaded(Runnable callback) {
+        this.onSortingReloaded = callback;
     }
 
     public Map<String, Double> professionDefaultsFor(String professionId) {
@@ -136,6 +160,7 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
         List<StoryEntry> parsedStories = new ArrayList<>();
         List<DialogueSelector.DialogueCandidate> parsedDialogue = new ArrayList<>();
         Map<String, Map<String, Double>> parsedProfDefaults = new LinkedHashMap<>();
+        List<SortingRuleSpec> parsedSortingRules = new ArrayList<>();
 
         for (Map.Entry<ResourceLocation, Resource> e : listJson(rm, FOLDER_ROOT + "/categories").entrySet()) {
             try (Reader r = e.getValue().openAsReader()) {
@@ -208,8 +233,28 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
             }
         }
 
+        for (Map.Entry<ResourceLocation, Resource> e : listJson(rm, FOLDER_ROOT + "/sorting").entrySet()) {
+            try (Reader r = e.getValue().openAsReader()) {
+                JsonObject obj = JsonParser.parseReader(r).getAsJsonObject();
+                if (obj.has("rules") && obj.get("rules").isJsonArray()) {
+                    for (JsonElement el : obj.getAsJsonArray("rules")) {
+                        if (el.isJsonObject()) {
+                            SortingRuleSpec spec = parseSortingRule(e.getKey(), el.getAsJsonObject());
+                            if (spec != null) parsedSortingRules.add(spec);
+                        }
+                    }
+                } else {
+                    SortingRuleSpec spec = parseSortingRule(e.getKey(), obj);
+                    if (spec != null) parsedSortingRules.add(spec);
+                }
+            } catch (Exception ex) {
+                McaActivitiesMod.LOGGER.warn("Skipping invalid sorting datapack {}: {}", e.getKey(), ex.getMessage());
+            }
+        }
+
         return new ParsedBundle(Set.copyOf(cats), List.copyOf(defs), List.copyOf(parsedStories),
-                List.copyOf(parsedDialogue), Map.copyOf(parsedProfDefaults));
+                List.copyOf(parsedDialogue), Map.copyOf(parsedProfDefaults),
+                ItemClassificationEngine.sortRulesDescending(parsedSortingRules));
     }
 
     @Override
@@ -262,6 +307,56 @@ public final class ActivitiesDataReloadListener extends SimplePreparableReloadLi
             professionDefaults.clear();
             professionDefaults.putAll(bundle.professionDefaults());
         }
+
+        synchronized (sortingRules) {
+            sortingRules.clear();
+            sortingRules.addAll(bundle.sortingRules());
+        }
+        if (onSortingReloaded != null) {
+            onSortingReloaded.run();
+        }
+    }
+
+    public static SortingRuleSpec parseSortingRule(ResourceLocation fileId, JsonObject o) {
+        if (o == null) return null;
+        String subPath = fileId.getPath();
+        int slash = subPath.lastIndexOf('/');
+        String stem = slash >= 0 ? subPath.substring(slash + 1) : subPath;
+        if (stem.endsWith(".json")) stem = stem.substring(0, stem.length() - 5);
+        String id = o.has("id") ? o.get("id").getAsString() : (fileId.getNamespace() + ":" + stem);
+        int priority = o.has("priority") ? o.get("priority").getAsInt() : 100;
+        boolean enabled = !o.has("enabled") || o.get("enabled").getAsBoolean();
+
+        Set<String> items = readNormalizedStringSet(o, "match_items");
+        Set<String> tags = readNormalizedStringSet(o, "match_tags");
+        Set<String> namespaces = readNormalizedStringSet(o, "match_namespaces");
+        ItemCategory category = o.has("category") ? ItemCategory.parseOrNull(o.get("category").getAsString()) : null;
+
+        List<String> prefBuildings = readStringList(o, "preferred_buildings", List.of());
+        List<String> prefRoles = readStringList(o, "preferred_storage_roles", List.of());
+        List<String> prefStations = readStringList(o, "preferred_workstations", List.of());
+        List<String> prefProfs = readStringList(o, "preferred_professions", List.of());
+
+        Boolean allowCompost = o.has("allow_compost") ? o.get("allow_compost").getAsBoolean() : null;
+        Boolean allowDispose = o.has("allow_dispose") ? o.get("allow_dispose").getAsBoolean() : null;
+        Boolean protectPreserve = o.has("protect_preserve") ? o.get("protect_preserve").getAsBoolean() : null;
+        Boolean ignoreCollection = o.has("ignore_collection") ? o.get("ignore_collection").getAsBoolean() : null;
+
+        return new SortingRuleSpec(id, priority, enabled, items, tags, namespaces, category,
+                prefBuildings, prefRoles, prefStations, prefProfs,
+                allowCompost, allowDispose, protectPreserve, ignoreCollection);
+    }
+
+    private static Set<String> readNormalizedStringSet(JsonObject o, String field) {
+        if (!o.has(field) || !o.get(field).isJsonArray()) return Set.of();
+        Set<String> out = new LinkedHashSet<>();
+        for (JsonElement el : o.getAsJsonArray(field)) {
+            if (el.isJsonPrimitive()) {
+                String v = el.getAsString().trim().toLowerCase(java.util.Locale.ROOT);
+                if (!v.isEmpty()) out.add(v);
+            }
+        }
+        return Set.copyOf(out);
     }
 
     private static Map<ResourceLocation, Resource> listJson(ResourceManager rm, String folder) {

@@ -310,5 +310,19 @@
   "chronicle.mcaactivities.gathering.tavern_gathering": "%s and %s joined friends at the tavern.",
   "chronicle.mcaactivities.gathering.storytelling": "%s and %s shared stories with the village.",
   "chronicle.mcaactivities.gathering.family_gathering": "%s and %s joined a family gathering.",
-  "chronicle.mcaactivities.gathering.tavern_dice": "%s and %s played dice with friends at the tavern."
+  "chronicle.mcaactivities.gathering.tavern_dice": "%s and %s played dice with friends at the tavern.",
+
+  "logistics.mcaactivities.category.valuables_and_currency": "Valuables & Currency",
+  "logistics.mcaactivities.category.equipment_weapons_and_armor": "Equipment, Weapons & Armor",
+  "logistics.mcaactivities.category.food_ready": "Prepared Food & Drinks",
+  "logistics.mcaactivities.category.food_raw_and_ingredients": "Raw Food & Ingredients",
+  "logistics.mcaactivities.category.agriculture_seeds_and_crops": "Agriculture, Seeds & Crops",
+  "logistics.mcaactivities.category.ores_and_metals": "Ores & Metals",
+  "logistics.mcaactivities.category.tools_and_utility": "Tools & Utility",
+  "logistics.mcaactivities.category.crafting_and_profession_supplies": "Crafting & Profession Supplies",
+  "logistics.mcaactivities.category.building_materials": "Building Materials",
+  "logistics.mcaactivities.category.compostable_surplus": "Compostable Surplus",
+  "logistics.mcaactivities.category.explicit_waste": "Designated Waste",
+  "logistics.mcaactivities.category.unclassified_preserve": "Unclassified (Preserved)",
+  "msg.mcaactivities.logistics.player_only": "Hold an item in your main hand as a player to classify it."
 }

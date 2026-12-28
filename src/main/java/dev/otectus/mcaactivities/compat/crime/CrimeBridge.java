@@ -4,7 +4,9 @@ import dev.otectus.mcaactivities.compat.IntegrationStatusRegistry;
 import dev.otectus.mcaactivities.config.ActivitiesConfig;
 import dev.otectus.mcacrime.api.McaCrimeApi;
 import dev.otectus.mcacrime.api.event.CrimeWitnessedEvent;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.fml.ModList;
@@ -59,6 +61,24 @@ public final class CrimeBridge {
             if (cust.isPresent()) return true;
             var det = McaCrimeApi.detention(server, entityId);
             return det.isPresent();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public boolean isBlockLocked(ServerLevel level, BlockPos pos) {
+        if (!isAvailable() || level == null || pos == null) return false;
+        try {
+            return McaCrimeApi.isLockedAgainst(null, level, pos);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public boolean blocksAutomatedTransfer(ServerLevel level, BlockPos pos, boolean extract) {
+        if (!isAvailable() || level == null || pos == null) return false;
+        try {
+            return McaCrimeApi.blocksAutomatedTransfer(level, pos, extract);
         } catch (Throwable ignored) {
             return false;
         }

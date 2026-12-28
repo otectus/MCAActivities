@@ -73,6 +73,16 @@ public final class ActivitiesCommand {
                         .then(Commands.literal("explain")
                                 .then(Commands.argument("npc", EntityArgument.entity())
                                         .executes(ctx -> explainAutonomy(ctx.getSource(), rt, EntityArgument.getEntity(ctx, "npc"))))))
+                .then(Commands.literal("ai")
+                        .then(Commands.literal("status").executes(ctx -> showAiStatus(ctx.getSource(), rt)))
+                        .then(Commands.literal("diagnose")
+                                .then(Commands.argument("npc", EntityArgument.entity())
+                                        .executes(ctx -> diagnoseNpcAi(ctx.getSource(), rt, EntityArgument.getEntity(ctx, "npc"))))))
+                .then(Commands.literal("settlement")
+                        .then(Commands.literal("status").executes(ctx -> showSettlementStatus(ctx.getSource(), rt))))
+                .then(Commands.literal("logistics")
+                        .then(Commands.literal("status").executes(ctx -> showLogisticsStatus(ctx.getSource(), rt)))
+                        .then(Commands.literal("classify").executes(ctx -> classifyHeldItem(ctx.getSource(), rt))))
                 .then(Commands.literal("stop").requires(s -> s.hasPermission(2))
                         .then(Commands.argument("target", StringArgumentType.word())
                                 .executes(ctx -> stopActivity(ctx.getSource(), rt, StringArgumentType.getString(ctx, "target")))))
@@ -426,5 +436,53 @@ public final class ActivitiesCommand {
         }
         src.sendFailure(Component.literal("Could not start " + specOpt.get().id()));
         return 0;
+    }
+
+    private static int showAiStatus(CommandSourceStack src, ActivitiesRuntime rt) {
+        src.sendSuccess(() -> Component.literal(rt.villagerOverhaul().statusSummary()), false);
+        return 1;
+    }
+
+    private static int diagnoseNpcAi(CommandSourceStack src, ActivitiesRuntime rt, Entity ent) {
+        if (!(ent instanceof net.minecraft.world.entity.Mob mob)) {
+            src.sendFailure(Component.literal("Target must be a mob/villager."));
+            return 0;
+        }
+        src.sendSuccess(() -> Component.literal(rt.villagerOverhaul().diagnoseNpc(src.getLevel(), mob)), false);
+        return 1;
+    }
+
+    private static int showSettlementStatus(CommandSourceStack src, ActivitiesRuntime rt) {
+        BlockPos origin = BlockPos.containing(src.getPosition());
+        var cache = rt.villagerOverhaul().settlements().getOrScan(src.getLevel(), origin, rt.compatHub());
+        var snap = cache.snapshot();
+        src.sendSuccess(() -> Component.literal(String.format(
+                "Settlement %s | pop=%d hungry=%d thirsty=%d | food=%d (raw=%d, seeds=%d, sev=%s) | drinks=%d waterSrc=%d (sev=%s) "
+                        + "| crops=%d cookStations=%d beds=%d (sev=%s) shelters=%d containers=%d composters=%d disposal=%d activeDuties=%d",
+                cache.key, snap.population(), snap.hungryVillagers(), snap.thirstyVillagers(),
+                snap.readyFoodCount(), snap.rawFoodCount(), cache.seedReserveCount, snap.foodSeverity(),
+                snap.drinkItemCount(), snap.waterSourceCount(), snap.waterSeverity(),
+                snap.matureCropCount(), snap.usableHeatSourceCount(), snap.availableBedCount(), snap.bedSeverity(),
+                cache.shelterSpots.size(), cache.communalContainers.size(), cache.composters.size(),
+                cache.disposalReceptacles.size(), cache.activeDuties.size())), false);
+        return 1;
+    }
+
+    private static int showLogisticsStatus(CommandSourceStack src, ActivitiesRuntime rt) {
+        src.sendSuccess(() -> Component.literal(rt.villagerOverhaul().logistics().statusSummary()), false);
+        return 1;
+    }
+
+    private static int classifyHeldItem(CommandSourceStack src, ActivitiesRuntime rt) {
+        ServerPlayer sp = src.getPlayer();
+        if (sp == null) {
+            src.sendFailure(Component.translatable("msg.mcaactivities.logistics.player_only"));
+            return 0;
+        }
+        var cache = rt.villagerOverhaul().settlements().getOrScan(src.getLevel(), sp.blockPosition(), rt.compatHub());
+        String desc = rt.villagerOverhaul().logistics().classifier()
+                .describeStack(src.getLevel(), sp.getMainHandItem(), cache, rt.reloadListener().sortingRules());
+        src.sendSuccess(() -> Component.literal("[Logistics] " + desc), false);
+        return 1;
     }
 }

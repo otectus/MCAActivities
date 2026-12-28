@@ -1,0 +1,14 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "ironchest:gold_chest", "required": false },
+    { "id": "ironchest:diamond_chest", "required": false },
+    { "id": "ironchest:obsidian_chest", "required": false },
+    { "id": "sophisticatedstorage:gold_chest", "required": false },
+    { "id": "sophisticatedstorage:diamond_chest", "required": false },
+    { "id": "sophisticatedstorage:netherite_chest", "required": false },
+    { "id": "sophisticatedstorage:gold_barrel", "required": false },
+    { "id": "sophisticatedstorage:diamond_barrel", "required": false },
+    { "id": "sophisticatedstorage:netherite_barrel", "required": false }
+  ]
+}

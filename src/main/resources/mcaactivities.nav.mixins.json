@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "dev.otectus.mcaactivities.ai.overhaul.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "VillagerWalkNodeEvaluatorMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

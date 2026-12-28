@@ -2,6 +2,7 @@ package dev.otectus.mcaactivities;
 
 import dev.otectus.mcaactivities.ai.ActivityNpcController;
 import dev.otectus.mcaactivities.ai.TemporaryPropHandle;
+import dev.otectus.mcaactivities.ai.overhaul.DropOriginTracker;
 import dev.otectus.mcaactivities.command.ActivitiesCommand;
 import dev.otectus.mcaactivities.compat.mca.McaCompat;
 import dev.otectus.mcaactivities.compat.tabletopcraft.TableTopCraftInteractionHandler;
@@ -24,8 +25,10 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.event.entity.player.ItemFishedEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -276,8 +279,27 @@ public final class ActivitiesForgeEvents {
     public void onLivingHurt(LivingDamageEvent.Post event) {
         if (!(event.getEntity().level() instanceof ServerLevel sl)) return;
         LivingEntity le = event.getEntity();
+        runtime.villagerOverhaul().logistics().onVillagerInterrupted(le.getUUID());
         runtime.activityManager().getActivityForEntity(sl.getServer(), le.getUUID()).ifPresent(act ->
                 runtime.activityManager().withdrawParticipant(sl.getServer(), act.getInstanceId(), le.getUUID(), "attacked"));
+    }
+
+    /** Marks items dropped by a dying player so villagers strictly protect player death loot. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onLivingDrops(LivingDropsEvent event) {
+        if (event.isCanceled()) return;
+        if (event.getEntity() instanceof ServerPlayer sp && sp.level() instanceof ServerLevel sl) {
+            DropOriginTracker.markPlayerDeathDrops(sp, event.getDrops(), sl.getGameTime());
+        }
+    }
+
+    /** Marks intentionally tossed player drops so the dedicated player-drop grace period applies. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onItemToss(ItemTossEvent event) {
+        if (event.isCanceled()) return;
+        if (event.getPlayer() != null && event.getEntity() != null && event.getPlayer().level() instanceof ServerLevel sl) {
+            DropOriginTracker.markPlayerTossedDrop(event.getPlayer(), event.getEntity(), sl.getGameTime());
+        }
     }
 
     /** Restores any stashed genuine mainhand item at HIGHEST priority before death loot runs (XM-003, MA-007). */
@@ -293,6 +315,7 @@ public final class ActivitiesForgeEvents {
     public void onLivingDeath(LivingDeathEvent event) {
         if (event.isCanceled() || !(event.getEntity().level() instanceof ServerLevel sl)) return;
         LivingEntity le = event.getEntity();
+        runtime.villagerOverhaul().onEntityRemovedOrDied(le.getUUID());
         runtime.npcController().releaseNpc(sl, le.getUUID());
         runtime.activityManager().getActivityForEntity(sl.getServer(), le.getUUID()).ifPresent(act ->
                 runtime.activityManager().withdrawParticipant(sl.getServer(), act.getInstanceId(), le.getUUID(), "participant_died"));
@@ -313,6 +336,7 @@ public final class ActivitiesForgeEvents {
     public void onBlockBreak(BlockEvent.BreakEvent event) {
         if (event.isCanceled() || !(event.getLevel() instanceof ServerLevel sl)) return;
         BlockPos pos = event.getPos();
+        runtime.villagerOverhaul().onBlockChanged(sl, pos);
         if (event.getState().is(ModBlocks.ACTIVITY_MARKER.get())) {
             ActivitiesSavedData data = ActivitiesSavedData.get(sl.getServer());
             data.markers().remove(ActivitiesRuntime.markerKey(sl, pos));
@@ -329,9 +353,16 @@ public final class ActivitiesForgeEvents {
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onBlockPlace(BlockEvent.EntityPlaceEvent event) {
+        if (event.isCanceled() || !(event.getLevel() instanceof ServerLevel sl)) return;
+        runtime.villagerOverhaul().onBlockChanged(sl, event.getPos());
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onExplosionDetonate(ExplosionEvent.Detonate event) {
         if (!(event.getLevel() instanceof ServerLevel sl)) return;
         for (BlockPos pos : event.getAffectedBlocks()) {
+            runtime.villagerOverhaul().onBlockChanged(sl, pos);
             BoardReservationService.BoardKey key = BoardReservationService.BoardKey.of(sl, pos);
             if (runtime.tabletopGames().reservations().isBoardReserved(key)
                     || runtime.tabletopGames().reservations().isClockReserved(key)) {

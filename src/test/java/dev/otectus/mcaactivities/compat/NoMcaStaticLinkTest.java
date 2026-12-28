@@ -29,7 +29,9 @@ class NoMcaStaticLinkTest {
             "com/otectus/runicskills/",
             "com/otectus/runic_races/",
             "com/otectus/runic_gods/",
-            "com/otectus/immersivesmithing/"
+            "com/otectus/immersivesmithing/",
+            "sfiomn/legendarysurvivaloverhaul/",
+            "com/pockyl/handson_fishing/"
     );
 
     @Test

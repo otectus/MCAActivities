@@ -1,0 +1,14 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:campfire",
+    "minecraft:soul_campfire",
+    "minecraft:furnace",
+    "minecraft:smoker",
+    { "id": "farmersdelight:stove", "required": false },
+    { "id": "farmersdelight:cooking_pot", "required": false },
+    { "id": "farmersdelight:skillet", "required": false },
+    { "id": "#townstead:kitchen/cooking_stations", "required": false },
+    { "id": "#townstead:kitchen/heat_sources", "required": false }
+  ]
+}

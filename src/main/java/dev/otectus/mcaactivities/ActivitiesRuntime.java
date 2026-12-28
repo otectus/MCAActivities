@@ -5,6 +5,7 @@ import dev.otectus.mcaactivities.activity.ActivityRegistryImpl;
 import dev.otectus.mcaactivities.activity.ActivityServices;
 import dev.otectus.mcaactivities.activity.BuiltInActivities;
 import dev.otectus.mcaactivities.ai.ActivityNpcController;
+import dev.otectus.mcaactivities.ai.overhaul.VillagerOverhaulManager;
 import dev.otectus.mcaactivities.api.McaActivitiesApi;
 import dev.otectus.mcaactivities.api.event.ActivityEvents;
 import dev.otectus.mcaactivities.autonomy.AutonomousRecreationScheduler;
@@ -87,6 +88,7 @@ public final class ActivitiesRuntime implements
 
     private final IntegrationStatusRegistry integrationStatuses = new IntegrationStatusRegistry();
     private final CompatHub compatHub = new CompatHub(integrationStatuses, ttcBridge);
+    private final VillagerOverhaulManager villagerOverhaul = new VillagerOverhaulManager(compatHub, activityManager);
     private final ActivitiesDataReloadListener reloadListener;
 
     private MinecraftServer currentServer;
@@ -97,6 +99,8 @@ public final class ActivitiesRuntime implements
         locations.registerBoardBridge(ttcBridge);
 
         this.reloadListener = new ActivitiesDataReloadListener(registry, this::handleDefinitionReloadImpact);
+        this.villagerOverhaul.logistics().setSortingRulesSupplier(reloadListener::sortingRules);
+        this.reloadListener.setOnSortingReloaded(villagerOverhaul.logistics()::invalidateClassifierCaches);
 
         npcController.setEcosystem(this);
         preferences.setProfessionDefaultsLookup(reloadListener::professionDefaultsFor);
@@ -150,9 +154,11 @@ public final class ActivitiesRuntime implements
         this.currentServer = server;
         activityManager.onServerStarted(server);
         tabletopGames.onServerStarted(server);
+        villagerOverhaul.onServerStarted();
     }
 
     public void onServerStopping(MinecraftServer server) {
+        villagerOverhaul.onServerStopping();
         tabletopGames.onServerStopping();
         activityManager.onServerStopping(server);
         eventDispatcher.clear();
@@ -164,6 +170,7 @@ public final class ActivitiesRuntime implements
 
     public void tick(MinecraftServer server) {
         long t0 = System.nanoTime();
+        villagerOverhaul.tick(server);
         activityManager.tick(server);
         autonomy.tick(server);
         tabletopGames.tick(server);
@@ -211,6 +218,7 @@ public final class ActivitiesRuntime implements
     public ActivitiesDataReloadListener reloadListener() { return reloadListener; }
     public ApiBackendImpl apiBackend() { return apiBackend; }
     public CompatHub compatHub() { return compatHub; }
+    public VillagerOverhaulManager villagerOverhaul() { return villagerOverhaul; }
 
     // --- ServerInteractionRouter.Handler ---
     @Override
@@ -514,6 +522,9 @@ public final class ActivitiesRuntime implements
             return false;
         }
         if (isInDangerOrRestrained(level, npc.getUUID()) || isBusyInExternalSystem(level, npc)) {
+            return false;
+        }
+        if (!villagerOverhaul.permitsRecreation(npc)) {
             return false;
         }
         return maySocialize(npc, player);

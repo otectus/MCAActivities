@@ -1,0 +1,18 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:fire",
+    "minecraft:soul_fire",
+    "minecraft:lava",
+    "minecraft:magma_block",
+    "minecraft:cactus",
+    "minecraft:sweet_berry_bush",
+    "minecraft:wither_rose",
+    "minecraft:powder_snow",
+    "minecraft:pointed_dripstone",
+    "minecraft:cobweb",
+    { "id": "farmersdelight:stove", "required": false },
+    { "id": "biomesoplenty:bramble", "required": false },
+    { "id": "biomesoplenty:thorns", "required": false }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:water_cauldron",
+    { "id": "#townstead:clean_water", "required": false },
+    { "id": "bakery:kitchen_sink", "required": false },
+    { "id": "candlelight:kitchen_sink", "required": false },
+    { "id": "farmersdelight:cooking_pot", "required": false }
+  ]
+}

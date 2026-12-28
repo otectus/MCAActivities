@@ -24,6 +24,8 @@ Machine-generated map of this mod. Read this first when picking the project up.
 dev.otectus.mcaactivities                            3 files
 dev.otectus.mcaactivities.activity                   4 files
 dev.otectus.mcaactivities.ai                         3 files
+dev.otectus.mcaactivities.ai.overhaul                13 files
+dev.otectus.mcaactivities.ai.overhaul.mixin          1 file
 dev.otectus.mcaactivities.api                        3 files
 dev.otectus.mcaactivities.api.event                  2 files
 dev.otectus.mcaactivities.autonomy                   1 file
@@ -44,7 +46,7 @@ dev.otectus.mcaactivities.compat.quests              1 file
 dev.otectus.mcaactivities.compat.reputation          1 file
 dev.otectus.mcaactivities.compat.runecraft           1 file
 dev.otectus.mcaactivities.compat.tabletopcraft       3 files
-dev.otectus.mcaactivities.compat.townstead           1 file
+dev.otectus.mcaactivities.compat.townstead           2 files
 dev.otectus.mcaactivities.config                     1 file
 dev.otectus.mcaactivities.datapack                   1 file
 dev.otectus.mcaactivities.entity                     1 file
@@ -118,8 +120,8 @@ _No datagen providers detected — assets and data JSON are hand-written._
 | item textures | 3 |
 | recipes | 7 |
 | block loot tables | 4 |
-| block tags | 2 |
-| item tags | 2 |
+| block tags | 11 |
+| item tags | 11 |
 | biome modifiers | 0 |
 | lang files | en_us.json |
 
@@ -128,6 +130,12 @@ Also: `sounds.json` present.
 Run `check_mod.py` for a full consistency check (missing models, lang keys, textures).
 
 <!-- MODMAP:AUTO:END — everything below is hand-maintained and preserved -->
+
+
+
+
+
+
 
 
 
